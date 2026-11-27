@@ -1,0 +1,30 @@
+import type { BotType, CheckResult } from '@/types';
+import { BOT_TYPE_META } from '@/config/botTypes';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Report/run name: botType_BotName_YYYYMMDD_HHMMSS (e.g. RAG_PolicyBot_20261127_143000). */
+export function formatRunName(botType: BotType, botName: string, date: Date): string {
+  const d = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
+  const t = `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+  return `${BOT_TYPE_META[botType].short.toUpperCase()}_${botName.replace(/\s+/g, '')}_${d}_${t}`;
+}
+
+export const formatMs = (ms: number): string => `${Math.round(ms).toLocaleString('en-IN')} ms`;
+export const formatPercent = (ratio: number): string => `${(ratio * 100).toFixed(1)}%`;
+
+export function formatScore(value: number | null, unit: CheckResult['unit']): string {
+  if (value === null) return 'N/A'; // never shown as 0
+  return unit === 'ms' ? formatMs(value) : formatPercent(value);
+}
+
+export function formatThreshold(c: Pick<CheckResult, 'comparator' | 'threshold' | 'unit'>): string {
+  const symbol = c.comparator === 'gte' ? '≥' : '≤';
+  return `${symbol} ${c.unit === 'ms' ? formatMs(c.threshold) : formatPercent(c.threshold)}`;
+}
+
+export const formatDateTime = (iso: string): string =>
+  new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** First 12 chars of a hash, e.g. "9f2c4e7a1b3d…". */
+export const shortHash = (hash: string): string => `${hash.slice(0, 12)}…`;

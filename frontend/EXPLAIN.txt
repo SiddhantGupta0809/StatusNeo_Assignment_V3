@@ -1,0 +1,208 @@
+AI AUDIT APP (FRONTEND) - WHAT EACH FILE DOES, AT A HIGH LEVEL
+==============================================================
+
+BIG PICTURE
+-----------
+The app lets a user (1) chat with a bot in a Playground, (2) evaluate a bot against a frozen
+test set in the Test Arena and receive a CERTIFIED / NOT CERTIFIED verdict, and (3) download
+past results as Excel from Reports. Everything is mocked. The code is layered so that the
+backend can be connected later by changing ONE folder (src/services):
+
+   Screens (features/)  ->  shared UI (components/)  ->  services/ (the only data access)
+                                                             |-> mock/ (fake data, goes away later)
+   Types (types/), pure helpers (lib/) and config (config/) are used by every layer.
+
+
+ROOT FILES (frontend/)
+----------------------
+package.json            Dependencies and scripts: dev, build, typecheck, test.
+vite.config.ts          Vite build/dev setup, the "@/" import alias, and the vitest config.
+tsconfig.json           Strict TypeScript settings for the src folder.
+tailwind.config.js      Tailwind theme; maps colour names to the CSS variables in index.css.
+postcss.config.js       Runs Tailwind and autoprefixer.
+index.html              The single HTML page that loads src/main.tsx.
+public/favicon.svg      Browser tab icon.
+.gitignore              Keeps node_modules and dist out of git.
+README.md               Setup, folder structure, the service API contract, audit-rule table.
+EXPLAIN.txt             This file.
+
+
+src/ (ENTRY POINTS)
+-------------------
+main.tsx                Mounts React and wraps the app in the router.
+App.tsx                 The route table: Playground, Test Arena (3 nested sections), Reports.
+index.css               Tailwind layers, colour tokens (CSS variables), focus ring styling.
+
+
+src/types/  (SHARED CONTRACT - what the backend must return)
+-------------------------------------------------------------
+bot.ts                  BotType ('rag' | 'conversational' | 'classifier') and the Bot shape.
+testCase.ts             TestCase as a discriminated union: RagTestCase | ConversationalTestCase |
+                        ClassifierTestCase (each has its own fields, per the spec).
+testSet.ts              TestSet / TestSetSummary and the Draft | Published status.
+check.ts                Verdict ('pass' | 'fail' | 'not_applicable' | 'error'), check definitions,
+                        thresholds config shape, and run-level CheckResult.
+run.ts                  Run, per-case results, evidence, bot-type-specific actual outputs,
+                        confusion matrix, latency (p50/p95 only), run config and progress.
+chat.ts                 Chat messages/replies and classifier input/prediction shapes.
+report.ts               Report rows and the Reports filter shape.
+index.ts                Re-exports everything so code can write: import { Run } from '@/types'.
+
+
+src/config/  (CONFIGURATION, NOT CODE)
+--------------------------------------
+thresholds.config.json  Per-bot-type list of checks and pass thresholds. EDIT THIS to change what
+                        "certified" means. Keyed by rag / conversational / classifier.
+botTypes.ts             Display labels and descriptions for each bot type.
+classifierLabels.ts     The label set (Invoice, Resume, Contract, Policy) used by classifier cases.
+
+
+src/services/  (THE ONLY DATA LAYER - swap these for real HTTP calls later)
+---------------------------------------------------------------------------
+index.ts                The single import surface components are allowed to use.
+delay.ts                Simulates network latency and deep-copies results so callers cannot
+                        mutate the mock "database".
+botService.ts           getBots(type) and getBot(id): the registry of bots.
+chatService.ts          sendMessage() for RAG/Conversational bots, classifyDocument() for classifiers.
+thresholdService.ts     getThresholds(type): returns the checks for one bot type from the config file.
+testSetService.ts       List/get/create test sets, create a new version, add/update cases,
+                        mark a case reviewed, publish. ENFORCES the rules: published sets are
+                        locked, bot type cannot change, publish needs every case reviewed.
+runService.ts           runTest() (validates published + matching type, reports progress per case),
+                        getRuns(), getRun().
+reportService.ts        getReports(filter) and getReportData(id) for the Reports tab.
+
+services/mock/  (FAKE BACKEND - only the services above may import from here)
+-----------------------------------------------------------------------------
+store.ts                In-memory "database": seeds bots, test sets and past runs; recomputes
+                        case counts and fake checksums; picks which scripted outcome a bot gets.
+bots.ts                 Six mock bots (2 per type, with mocked endpoint URLs).
+testSets.ts             Six mock test sets (per type: one Published, one Draft with unreviewed
+                        LLM-generated cases), written as realistic HR/IT policy cases.
+runScripts.ts           Scripted outcomes ("good" bots certify; "weak" bots fail) that make the data
+                        cover PASS, FAIL, NOT APPLICABLE and ERROR for every bot type.
+runBuilder.ts           Turns (bot + test set + script) into a full Run: per-case verdicts, reasons,
+                        evidence, p50/p95, confusion matrix and the final verdict/exit code.
+chat.ts                 Canned Playground replies (RAG answers with citations, chat, classification).
+fakeHash.ts             Produces a 64-hex string that LOOKS like SHA-256 (not a real hash).
+mockData.test.ts        Test: mock data covers every required state for each bot type.
+
+
+src/lib/  (PURE HELPERS, NO UI)
+-------------------------------
+verdict.ts              The audit-rule maths: ERROR counts as FAIL, N/A is excluded from rates,
+                        threshold comparison, and the certified / not-certified decision.
+stats.ts                Percentile calculation (there is deliberately no "average" function).
+metrics.ts              Confusion matrix, per-class precision/recall/F1, macro averages, accuracy.
+format.ts               Run-name format (botType_BotName_YYYYMMDD_HHMMSS), ms/percent/threshold text.
+excel.ts                Builds the .xlsx workbook (Summary, Per-Check Results, Per-Case Results)
+                        and triggers the download. Loads SheetJS only when needed.
+cn.ts                   Small helper to combine CSS class names.
+verdict.test.ts         Tests for the audit rules and metrics.
+excel.test.ts           Tests that the workbook has the right sheets/content and no average.
+
+
+src/hooks/
+----------
+useAsync.ts             Runs a service call and exposes data / loading / error / reload.
+
+
+src/components/ui/  (GENERIC BUILDING BLOCKS, shadcn-style, no business logic)
+------------------------------------------------------------------------------
+Button.tsx              Buttons with variants and a loading spinner.
+Badge.tsx               Coloured pill; all colour pairs meet contrast guidelines.
+Card.tsx                Card, header, title, content containers.
+Select.tsx              Labelled native dropdown (keyboard and screen-reader friendly).
+Field.tsx               Labelled Input and Textarea.
+Table.tsx               Table wrappers with consistent styling and scroll on small screens.
+Drawer.tsx              Right-hand slide-over panel (Esc closes, focus is managed).
+Modal.tsx               Centered dialog.
+Tooltip.tsx             Hover/focus tooltip that also works around disabled buttons.
+Progress.tsx            Accessible progress bar.
+Switch.tsx              Accessible on/off toggle.
+Spinner.tsx             Loading indicator.
+
+src/components/common/  (APP-AWARE, REUSED ACROSS SCREENS)
+----------------------------------------------------------
+VerdictBadge.tsx        The ONE place verdicts are drawn: icon + text + colour; ERROR says "counts as FAIL".
+StatusBadges.tsx        Bot-type tag, Draft/Published (lock) badge, Pass/Fail result badge.
+BotSelector.tsx         "Bot Type" then "Bot Name" dropdowns; changing type clears the bot.
+States.tsx              Loading, empty and error states used by every list.
+PageHeader.tsx          Page title/description/actions row.
+HighlightedText.tsx     Wraps the evidence substring in <mark> for highlighting.
+
+src/components/layout/
+----------------------
+AppShell.tsx            Sidebar navigation (mobile: collapsible menu), skip link, page outlet.
+
+
+src/features/playground/  (TAB 1)
+---------------------------------
+PlaygroundPage.tsx      Picks the bot, then shows the chat or classifier panel.
+ChatPanel.tsx           Chat window: history, input, send, typing indicator, clear button, endpoint.
+useChat.ts              Chat state and the send logic for one bot.
+MessageBubble.tsx       One message with latency (and citations for RAG).
+CitationList.tsx        Source document + page chips for RAG answers.
+TypingIndicator.tsx     Animated "bot is typing" dots.
+ClassifierPanel.tsx     Text area / file upload; shows label, confidence, top-3 and latency.
+EndpointLine.tsx        Shows the bot's (mocked) endpoint URL.
+
+
+src/features/test-arena/  (TAB 2)
+---------------------------------
+TestArenaLayout.tsx     Shared header and the three sub-tabs (Test Sets, Run Config, Results).
+
+ test-sets/  (2a Test Set Management)
+ TestSetsPage.tsx          List with a Bot Type filter; create new set / new version.
+ TestSetTable.tsx          Table: name, type tag, version, status, checksum, case count, review progress.
+ NewTestSetModal.tsx       Create a draft; bot type is chosen once and then fixed.
+ TestSetDetailPage.tsx     One set: cases, Publish (disabled + tooltip until all reviewed),
+                           lock banner and "Create new version" for published sets.
+ CaseCard.tsx              One case: origin, review status, "Mark as reviewed", expandable editor.
+ CaseBadges.tsx            Human-written / LLM-generated and Reviewed / Unreviewed badges.
+ newTestCase.ts            Blank case factory per bot type.
+ editors/TestCaseEditor.tsx          Picks the right editor from the case's bot type.
+ editors/RagCaseEditor.tsx           Question, expected answer, expected source(s)/page(s).
+ editors/ConversationalCaseEditor.tsx Multi-turn script with a rubric per turn.
+ editors/ClassifierCaseEditor.tsx    Document text/file and expected label.
+ editors/types.ts                    Shared editor props (value, onChange, readOnly).
+
+ run-config/  (2b Run Configuration)
+ RunConfigPage.tsx         Bot type -> bot -> published test set; shows the checks; Run Test.
+ CheckList.tsx             Only the checks and thresholds for the selected bot type.
+ RunProgress.tsx           "Running case 12/40" with a progress bar.
+
+ results/  (2c Results & Verdict)
+ ResultsPage.tsx           Orchestrates the screen and the two-click path to a failure's cause.
+ RunPicker.tsx             List of past runs when none is selected.
+ VerdictBanner.tsx         CERTIFIED (green) / NOT CERTIFIED (red) with "exit code: 0/1".
+ TotalsNote.tsx            Sentence explaining totals (ERROR counted as FAIL, N/A not scored).
+ CheckSummaryTable.tsx     Check, threshold, actual, pass/fail, and a "Show N failing" button (click 1).
+ LatencyCard.tsx           p50 and p95 only.
+ ConfusionMatrix.tsx       Classifier-only matrix and per-class precision/recall/F1.
+ CaseResultsTable.tsx      One row per case x check: verdict, reason, evidence pointer, filters
+                           (failures only, by check); "View evidence" opens the drawer (click 2).
+ CaseDetailDrawer.tsx      Input, expected, actual, selected check, reason, highlighted evidence;
+                           body layout switches by bot type.
+ EvidenceBlock.tsx         Evidence (response excerpt / retrieved chunk / log line) with highlight.
+ details/RagCaseDetail.tsx, ConversationalCaseDetail.tsx, ClassifierCaseDetail.tsx
+                           Per-bot-type drawer layouts that mirror the test case formats.
+ details/Pair.tsx          Side-by-side "Expected vs Actual" layout helper.
+
+
+src/features/reports/  (TAB 3)
+------------------------------
+ReportsPage.tsx         Loads reports, handles search/filter state and the Excel download.
+ReportFilters.tsx       Search box plus bot-type and result filters.
+ReportsTable.tsx        Name column, and Result column with Pass/Fail badge + Download button.
+
+
+HOW TO CONNECT THE REAL BACKEND LATER
+-------------------------------------
+1. Keep src/types/ as the contract (adjust it with the backend team if needed).
+2. Re-implement each function in src/services/*Service.ts with fetch/axios calls using the
+   endpoint list in README.md. Keep the function names and return types, and the screens
+   will not need to change.
+3. Delete src/services/mock/ and delay.ts when no function uses them any more.
+4. Real checksums, verdict calculation and Excel data come from the backend; the UI only displays
+   them (the audit rules in lib/verdict.ts still apply when rendering).

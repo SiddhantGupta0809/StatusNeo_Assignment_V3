@@ -22,7 +22,7 @@ real endpoints later.
 - [Default: Tailwind CSS + shadcn/ui components]
 - React Router for tabs/pages
 - SheetJS (`xlsx`) to generate the Excel downloads from mock data
-- No backend, no database, no real model calls
+- No backend, no database, no real model calls. (will be taken care in future).
 
 # TASK
 Build the frontend with three main tabs: **Playground**, **Test Arena**, and
@@ -43,7 +43,7 @@ Lets a user chat with any registered bot.
 - Show mock response latency (in ms) under each response.
 
 ## Tab 2 – Test Arena
-Lets a user evaluate a bot against a test set and get a certification verdict.
+Lets a user evaluate a bot against a forzen test set and get a certification verdict.
 Organize it into these sub-sections (sub-tabs or a stepper):
 
 ### 2a. Test Set Management
