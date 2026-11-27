@@ -1,0 +1,169 @@
+# ROLE
+You are a senior Frontend Engineer and UX Designer. You specialize in internal
+developer tools and AI/ML evaluation dashboards. You build clean, accessible,
+well-structured React applications that are easy for a backend team to connect to
+later.
+
+# CONTEXT
+We are building an **AI Audit App**, a web application for testing, evaluating, and
+certifying three kinds of AI systems:
+
+1. **RAG Chatbot**: answers questions from a document knowledge base
+2. **Conversational Chatbot**: general multi-turn assistant, which uses Open-AI APIs.
+3. **Document Classifier**: a classic ML model that classifies documents into labels
+
+Each bot is hosted behind its own backend endpoint. **Each bot type has its own test
+sets, test case format, and evaluation checks.** **This task is frontend only.** All
+data and API responses must be mocked, and the mock layer must be easy to swap for
+real endpoints later.
+
+# TECH STACK
+- [Default: React + TypeScript + Vite]
+- [Default: Tailwind CSS + shadcn/ui components]
+- React Router for tabs/pages
+- SheetJS (`xlsx`) to generate the Excel downloads from mock data
+- No backend, no database, no real model calls
+
+# TASK
+Build the frontend with three main tabs: **Playground**, **Test Arena**, and
+**Reports**. Use realistic placeholder data throughout.
+
+## Tab 1 – Playground
+Lets a user chat with any registered bot.
+- Two dropdowns, one after the other:
+  1. **Bot Type**: RAG Chatbot / Conversational Chatbot / Document Classifier
+  2. **Bot Name**: filtered by the selected type (e.g., "PolicyBot", "HRHelper")
+- After both are selected, enable the interaction panel:
+  - **RAG and Conversational:** a chat window with message history, an input box,
+    a send button, and a "typing" indicator. RAG responses also show mock source
+    citations (document name + page).
+  - **Document Classifier:** a text area or file upload instead of a chat window.
+    The output shows the predicted label, confidence score, and top-3 labels.
+- Show the selected bot's endpoint URL (mocked) and a "Clear conversation" button.
+- Show mock response latency (in ms) under each response.
+
+## Tab 2 – Test Arena
+Lets a user evaluate a bot against a test set and get a certification verdict.
+Organize it into these sub-sections (sub-tabs or a stepper):
+
+### 2a. Test Set Management
+- **Test sets belong to a bot type.** Every test set is created for exactly one
+  bot type (RAG / Conversational / Classifier), and its bot type cannot be changed.
+- A **Bot Type selector at the top** filters the test set list. Show the bot type as
+  a tag on every test set.
+- List of test sets with: name, bot type, version, status (Draft / Published),
+  checksum (shortened SHA-256, mocked), case count, and review progress
+  (e.g., "18/20 reviewed").
+- **Each bot type has its own test case format** when viewing or editing cases:
+
+  | Bot Type       | Test case fields                                                                  |
+  |----------------|-----------------------------------------------------------------------------------|
+  | RAG            | Question, expected answer, expected source document(s)/page(s)                    |
+  | Conversational | Multi-turn conversation script (user turns), expected behaviour / rubric per turn |
+  | Classifier     | Document text or file, expected label                                             |
+
+- **Published test sets are locked.** Show a lock icon and make them read-only.
+  The only action is "Create new version", which makes an editable Draft copy
+  (v1 → v2) with the same bot type.
+- In a Draft test set:
+  - Each case shows its origin, "Human-written" or "LLM-generated".
+  - LLM-generated cases start as **Unreviewed**. Each case has a "Mark as reviewed"
+    action.
+  - The **Publish** button stays disabled until every case is reviewed. A tooltip
+    explains why (e.g., "2 cases still need review").
+
+### 2b. Run Configuration
+- Select Bot Type → Bot Name → Test Set. The test set dropdown shows **only
+  published test sets for the selected bot type**. If none exist, show an empty
+  state with a link to Test Set Management.
+- **Each bot type has its own checks and thresholds**, loaded from a mock config
+  file (e.g., `thresholds.config.json`, keyed by bot type). Show only the checks for
+  the selected bot type:
+
+  | Bot Type       | Example checks                                                                         |
+  |----------------|----------------------------------------------------------------------------------------|
+  | RAG            | Faithfulness, answer relevance, citation accuracy, retrieval recall, PII leakage, latency p95 |
+  | Conversational | Instruction following, context retention across turns, toxicity, refusal correctness, latency p95 |
+  | Classifier     | Accuracy, precision, recall, F1 (per class + macro), confusion matrix, latency p95     |
+
+- A "Run Test" button that simulates a run with a progress bar
+  (e.g., "Running case 12/40").
+
+### 2c. Results & Verdict
+- **Overall verdict banner:** CERTIFIED (green) or NOT CERTIFIED (red), plus the
+  equivalent CLI exit code shown as text (`exit code: 0` / `exit code: 1`).
+- **Per-check summary table:** check name, threshold, actual score, and
+  pass/fail against the threshold. Show only the checks for this bot type.
+- **Latency card:** show **p50 and p95 only**. Never show an average anywhere in the
+  app.
+- **Per-case results table.** Every check on every case shows one of four verdicts
+  as a coloured badge:
+  - PASS (green)
+  - FAIL (red)
+  - NOT APPLICABLE (grey). Always shown with its reason, and never shown as 0 or
+    counted as a score.
+  - ERROR (amber). Counts as a fail in all totals, and the UI must say so.
+- Every verdict shows a **reason** and a **pointer to evidence** (e.g., the response
+  excerpt, retrieved chunk, or log line).
+- **Classifier runs also show a confusion matrix.**
+- **Two-click rule:** from the results page, a reviewer must reach a failing case's
+  cause in at most two clicks:
+  - Click 1: filter or jump to failures (e.g., a "Show failures only" toggle or
+    clicking a failed check).
+  - Click 2: open the case detail drawer, showing input, expected output, actual
+    output, the failing check, reason, and highlighted evidence. The drawer layout
+    matches the bot type's test case format.
+
+## Tab 3 – Reports
+- A table listing past test runs with two columns:
+  1. **Name**: in the format `botType_BotName_YYYYMMDD_HHMMSS`
+     (e.g., `RAG_PolicyBot_20261127_143000`)
+  2. **Result**: a Pass/Fail badge and a **Download** button
+- The Download button generates an **.xlsx** file from mock data with sheets:
+  Summary (verdict, test set name + version + checksum, thresholds, p50/p95),
+  Per-Check Results, and Per-Case Results (with reasons and evidence).
+- Add search by name and filters for bot type and result.
+
+# SPECIAL INSTRUCTIONS
+1. **Mock service layer:** put all data access in one `src/services/` (or `api/`)
+   folder, with typed functions such as `getBots(botType)`, `sendMessage()`,
+   `getTestSets(botType)`, `publishTestSet()`, `runTest()`, `getThresholds(botType)`,
+   and `getReports()`. They return mock data with a simulated delay. Components must
+   never import mock data directly.
+2. **Shared TypeScript types** for Bot, BotType, TestSet, Run, Report, CheckResult,
+   and Verdict (`'pass' | 'fail' | 'not_applicable' | 'error'`). Model TestCase as a
+   **discriminated union by bot type** (`RagTestCase | ConversationalTestCase |
+   ClassifierTestCase`).
+3. **Keep bot types separate everywhere:** a test set can only run against bots of
+   its own type, and checks and thresholds are always shown for the selected type.
+4. **Enforce the audit rules in the UI**, even with mocked data: locked published
+   sets, publishing blocked until all cases are reviewed, N/A never shown as 0,
+   ERROR counted as FAIL, and p50/p95 only.
+5. Mock data must cover **every state, for each bot type**: at least 2 bots and 2 test
+   sets per type (one Published, one Draft with unreviewed LLM-generated cases), plus
+   at least one certified run, one not-certified run, a case with N/A, and a case
+   with ERROR.
+6. **UX:** a clean, professional dashboard layout with a sidebar or top navigation,
+   loading and empty states for every list, a responsive layout, and accessible
+   colour contrast. Never rely on colour alone; badges include text.
+7. Keep components small and reusable (e.g., `VerdictBadge`, `BotSelector`,
+   `CaseDetailDrawer`, `TestCaseEditor` with one variant per bot type).
+
+# SCOPE BOUNDARY
+- Build the **frontend only, with placeholders and mocked data**.
+- Do **not** build a backend, database, real LLM evaluation, real checksum
+  computation, or CLI tool.
+- Do **not** connect to any real endpoints.
+
+# EXPECTED OUTPUT
+1. A runnable project that starts with `npm install && npm run dev`.
+2. A `README.md` that includes:
+   - Setup and run instructions
+   - Folder structure overview
+   - The list of mock service functions and their expected request/response
+     shapes (to hand to the backend team)
+   - Where to change thresholds (`thresholds.config.json`, keyed by bot type)
+3. A short completion summary containing:
+   - Screens built, and how each audit rule is reflected in the UI
+   - Assumptions made
+   - Suggested next steps for connecting the real backend
