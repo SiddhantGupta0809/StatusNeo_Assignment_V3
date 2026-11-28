@@ -1,9 +1,9 @@
 import { useCallback, useState } from 'react';
-import type { ChatMessage } from '@/types';
+import type { Bot, ChatMessage } from '@/types';
 import { sendMessage } from '@/services';
 
 /** Chat state for one bot. The component that owns it is re-mounted (via `key`) when the bot changes. */
-export function useChat(botId: string) {
+export function useChat(bot: Bot) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [typing, setTyping] = useState(false);
   const [error, setError] = useState<string>();
@@ -17,14 +17,14 @@ export function useChat(botId: string) {
     setTyping(true);
     setError(undefined);
     try {
-      const reply = await sendMessage(botId, content, messages);
+      const reply = await sendMessage(bot, content, messages);
       setMessages([...history, { id: crypto.randomUUID(), role: 'assistant', ...reply }]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The bot did not respond.');
     } finally {
       setTyping(false);
     }
-  }, [botId, messages, typing]);
+  }, [bot, messages, typing]);
 
   const clear = useCallback(() => { setMessages([]); setError(undefined); }, []);
   return { messages, typing, error, send, clear };

@@ -1,0 +1,49 @@
+# Database (Supabase Postgres + pgvector)
+
+One Supabase project holds **all** app data in the `public` schema: relational tables
+(bot registry now; test sets, runs and reports later) and the RAG vector tables.
+Plain numbered SQL files, no migration framework yet. Every file is idempotent (safe to run twice).
+
+```
+database/
+└── migrations/
+    ├── 000_rag_schema.sql      vector: documents, document_chunks, match_chunks(), hybrid_search(), storage bucket
+    └── 001_bot_registry.sql    relational: bot_types, bots, updated_at trigger, RLS, seed data
+```
+
+## How to run
+
+Supabase Dashboard -> **SQL Editor** -> New query -> paste and run, in this order:
+
+1. `000_rag_schema.sql`
+2. `001_bot_registry.sql`
+
+The two files are independent, so either order works, but keep the numbers as the convention.
+Enable the extension first if you like: Database -> Extensions -> `vector`.
+
+## Verify
+
+```sql
+select table_name from information_schema.tables where table_schema = 'public' order by 1;
+-- expected: bot_types, bots, document_chunks, documents
+
+select extversion from pg_extension where extname = 'vector';
+-- expected: a version number
+
+select b.bot_id, b.bot_name, t.code, b.bot_url
+from bots b join bot_types t using (bot_type_id) order by b.bot_id;
+-- expected: 6 bots (one with a NULL bot_url)
+
+select tablename, rowsecurity from pg_tables where schemaname = 'public' order by 1;
+-- expected: rowsecurity = true on all four tables
+```
+
+## Conventions
+
+- snake_case in the database, camelCase in the API's JSON (converted in the UI API).
+- Row Level Security is enabled with **no policies** on every table. Only the backend's
+  Postgres connection (the table owner) can read/write; the public Supabase API cannot.
+- Table names are kept distinct from the RAG tables. `001` never touches `documents`,
+  `document_chunks`, `match_chunks` or `hybrid_search`.
+- Functions/stored procedures live in the migration that owns them (`set_bot_registry_updated_at`
+  in `001`, the search functions in `000`).

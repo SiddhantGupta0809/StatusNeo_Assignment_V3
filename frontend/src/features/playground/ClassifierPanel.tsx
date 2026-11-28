@@ -25,7 +25,7 @@ export function ClassifierPanel({ bot }: { bot: Bot }) {
   const clear = () => { setText(''); setFileName(undefined); setResult(undefined); setError(undefined); };
   const run = async () => {
     setBusy(true); setError(undefined);
-    try { setResult(await classifyDocument(bot.id, { text, fileName })); }
+    try { setResult(await classifyDocument(bot, { text, fileName })); }
     catch (e) { setError(e instanceof Error ? e.message : 'Classification failed.'); }
     finally { setBusy(false); }
   };

@@ -10,7 +10,7 @@ import { useChat } from './useChat';
 
 /** Chat window used by RAG and Conversational bots. RAG replies carry citations automatically. */
 export function ChatPanel({ bot }: { bot: Bot }) {
-  const { messages, typing, error, send, clear } = useChat(bot.id);
+  const { messages, typing, error, send, clear } = useChat(bot);
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, typing]);

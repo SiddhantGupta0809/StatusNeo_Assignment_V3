@@ -20,7 +20,7 @@ export function PlaygroundPage() {
     <>
       <PageHeader title="Playground" description="Try any registered bot before you test it. Pick a bot type, then a bot." />
       <Card className="mb-5"><CardContent className="flex flex-wrap gap-4">
-        <BotSelector botType={botType} botId={botId} onBotTypeChange={setBotType} onBotIdChange={setBotId} />
+        <BotSelector source="api" botType={botType} botId={botId} onBotTypeChange={setBotType} onBotIdChange={setBotId} />
         {botType && <p className="self-end pb-2 text-sm text-muted-foreground">{BOT_TYPE_META[botType].description}</p>}
       </CardContent></Card>
 

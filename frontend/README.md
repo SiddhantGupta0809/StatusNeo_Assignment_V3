@@ -3,8 +3,10 @@
 A React + TypeScript web app for testing, evaluating and certifying three kinds of AI systems:
 **RAG Chatbot**, **Conversational Chatbot** and **Document Classifier**.
 
-> **Frontend only.** There is no backend, database, real model call, real checksum or CLI.
-> Every API response comes from an in-browser mock layer (`src/services/`) that is designed to be swapped for real endpoints.
+> **Playground bot data is real**: bot types, bots and endpoint URLs come from the UI API (`backend/UI-API`, backed by Supabase).
+> Everything else (chat replies, Test Arena, Reports) is still mocked in `src/services/mock/` and designed to be swapped for real endpoints.
+>
+> **Configuration:** copy `.env.example` to `.env` and set `VITE_API_BASE_URL` (e.g. `http://localhost:8000`). Vite bakes it in at build time, so on Vercel set it and redeploy.
 
 ## Setup
 
@@ -65,10 +67,12 @@ All functions live in `src/services/` and are re-exported from `src/services/ind
 
 | Function | Suggested endpoint | Request | Response |
 |---|---|---|---|
-| `getBots(botType?)` | `GET /bots?type=` | `BotType?` | `Bot[]` |
-| `getBot(botId)` | `GET /bots/{id}` | id | `Bot` `{id,name,type,description,endpointUrl}` |
-| `sendMessage(botId, message, history)` | `POST {bot.endpointUrl}` | `{message, history: ChatMessage[]}` | `ChatReply` `{content, citations?: {document,page}[], latencyMs}` |
-| `classifyDocument(botId, input)` | `POST {bot.endpointUrl}` | `{text?, fileName?}` (file upload in real API) | `ClassifierPrediction` `{label, confidence, top3:[{label,score}], latencyMs}` |
+| `getBotTypes()` | **live:** `GET /api/v1/bot-types` | – | `BotTypeInfo[]` `{id,code,name,description}` |
+| `getBots(botType?)` | **live:** `GET /api/v1/bots?type=` | `BotType?` | `Bot[]` `{id,name,type,description,endpointUrl\|null}` |
+| `getBot(botId)` | **live:** `GET /api/v1/bots/{id}` | id | `Bot` (404 → "Bot not found") |
+| `getMockBotTypes()` / `getMockBots()` / `getMockBot()` | mock only | – | Used by Test Arena until it is migrated |
+| `sendMessage(bot, message, history)` | `POST {bot.endpointUrl}` | `{message, history: ChatMessage[]}` | `ChatReply` `{content, citations?: {document,page}[], latencyMs}` |
+| `classifyDocument(bot, input)` | `POST {bot.endpointUrl}` | `{text?, fileName?}` (file upload in real API) | `ClassifierPrediction` `{label, confidence, top3:[{label,score}], latencyMs}` |
 | `getThresholds(botType)` | `GET /thresholds/{botType}` | `BotType` | `CheckDefinition[]` |
 | `getTestSets(botType?)` | `GET /test-sets?botType=` | `BotType?` | `TestSetSummary[]` `{id,name,botType,version,status,checksum,caseCount,reviewedCount,updatedAt}` |
 | `getPublishedTestSets(botType)` | `GET /test-sets?botType=&status=published` | `BotType` | `TestSetSummary[]` |

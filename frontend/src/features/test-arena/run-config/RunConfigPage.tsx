@@ -44,7 +44,7 @@ export function RunConfigPage() {
     <div className="space-y-5">
       <Card><CardContent className="space-y-4">
         <div className="flex flex-wrap gap-4">
-          <BotSelector botType={botType} botId={botId} onBotTypeChange={(t) => { setBotType(t); setTestSetId(''); }} onBotIdChange={setBotId} />
+          <BotSelector source="mock" botType={botType} botId={botId} onBotTypeChange={(t) => { setBotType(t); setTestSetId(''); }} onBotIdChange={setBotId} />
           <Select
             label="3. Test Set (published only)" value={testSetId} onChange={setTestSetId} className="min-w-[16rem]"
             disabled={!botType || sets.loading || noSets}

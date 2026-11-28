@@ -1,0 +1,282 @@
+# ROLE
+You are a senior Full-Stack Engineer specializing in Python APIs (FastAPI) and
+PostgreSQL (including pgvector). You write small, clean, well-tested services that
+deploy easily to cloud platforms.
+
+# CONTEXT
+We are building an **AI Audit App**. The React + TypeScript + Vite frontend is
+already built with mocked data and lives at:
+`/Users/siddhantgupta/Documents/StatusNeo/V3/frontend`
+
+All frontend data access goes through `src/services/` (e.g., `botService.ts` with
+`getBots(botType?)` and `getBot(botId)`). Components never import mock data directly.
+
+We now need a **UI API**: a backend that lets the frontend read from and write to the
+database. This step covers only the **Playground's bot data** (bot types, bots, and
+endpoint URLs).
+
+Deployment targets:
+- **Database:** a single Supabase project (Postgres + pgvector) shared by ALL app
+  data: relational tables (bot registry now; test sets, runs, reports later) AND
+  vector embeddings for the RAG bot (`documents`, `document_chunks` with
+  `vector(1536)` columns for OpenAI `text-embedding-3-small`).
+- **UI API:** Railway (FastAPI)
+- **Frontend:** Vercel
+
+Repo layout: `V3/frontend` (existing) and `V3/backend/ui-api` (new; create it).
+
+# TASK
+
+## 1. Database schema (Postgres / Supabase)
+
+**One database for relational + vector data.** The migrations must:
+- Start with `create extension if not exists vector with schema extensions;` so the
+  database is vector-ready, even in migrations that add no vector columns.
+- Keep the two sets of tables independent. The bot registry migration must not
+  create, alter, or drop the RAG tables (`documents`, `document_chunks`) or their
+  functions (`match_chunks`, `hybrid_search`), and both migrations must run in either
+  order without errors.
+- Use table names that can't collide with the RAG tables.
+- Number migrations so the order is clear:
+  - `backend/ui-api/db/migrations/000_rag_schema.sql` (vector). Copy the existing
+    RAG schema from `~/Documents/ai-audit-app/database/supabase_rag_schema.sql`
+    so all schema lives in the repo.
+  - `backend/ui-api/db/migrations/001_bot_registry.sql` (relational, defined below).
+- Make every migration idempotent (safe to run twice).
+
+**Table `bot_types`**
+| Column        | Type                         | Notes |
+|---------------|------------------------------|-------|
+| bot_type_id   | int, identity, primary key   | |
+| code          | text, unique, not null       | Must be one of `rag`, `conversational`, `classifier` (CHECK constraint). The frontend uses this value to decide which panel to show. |
+| type_name     | text, unique, not null       | Display name: "RAG", "Conversational", "ML Chatbot" |
+| description   | text                         | |
+| is_active     | boolean, not null, default true | |
+| created_at    | timestamptz, not null, default now() | |
+| updated_at    | timestamptz, not null, default now() | Kept current by a trigger |
+
+**Table `bots`**
+| Column        | Type                         | Notes |
+|---------------|------------------------------|-------|
+| bot_id        | int, identity, primary key   | |
+| bot_type_id   | int, not null, FK → bot_types | `on delete restrict` |
+| bot_name      | text, unique, not null       | e.g., `HR_Policy_Rag_bot` |
+| description   | text                         | |
+| bot_url       | text, **nullable**           | The real bot backends come later. Use a placeholder URL or NULL. |
+| is_active     | boolean, not null, default true | |
+| created_at    | timestamptz, not null, default now() | |
+| updated_at    | timestamptz, not null, default now() | Kept current by a trigger |
+
+Also include:
+- An index on `bots(bot_type_id)`.
+- Row Level Security enabled on both tables, with **no policies**. Only the backend
+  connection may access them, never the public Supabase API.
+- **Seed data:** 3 bot types and 2 bots per type:
+  - RAG: `HR_Policy_Rag_bot`, `Support_Docs_Rag_bot`
+  - Conversational: `HR_Helper_Conversational_bot`, `Onboarding_Coach_Conversational_bot`
+  - ML Chatbot (classifier): `Doc_Type_Classifier_ML_bot`, `Legacy_Sorter_ML_bot`
+  - Give most bots a placeholder URL such as
+    `https://placeholder.invalid/rag/hr-policy/ask`. Give **one bot a NULL URL** so
+    the "not configured" state can be tested.
+  - Use `on conflict do nothing` so re-running doesn't create duplicates.
+
+## 2. UI API (FastAPI), in `backend/ui-api/`
+**Stack:** Python 3.12, FastAPI, SQLAlchemy 2.0, psycopg 3 (`psycopg[binary]`),
+Pydantic v2, pydantic-settings, uvicorn, pytest, pgvector (Python package).
+
+**Suggested structure:**
+```
+backend/ui-api/
+  app/
+    main.py          # app factory, CORS, routers, /health
+    config.py        # settings from environment variables
+    db.py            # engine + session dependency (shared by all future endpoints)
+    models.py        # SQLAlchemy models
+    schemas.py       # Pydantic response models (camelCase JSON)
+    routers/bots.py
+  db/migrations/
+    000_rag_schema.sql
+    001_bot_registry.sql
+  tests/
+  requirements.txt
+  .env.example
+  railway.json       # start command + health check
+  README.md
+```
+
+**Endpoints** (read-only for now, under the `/api/v1` prefix):
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/health` | `{ "status": "ok", "db": "ok", "pgvector": "<version>" }` (see below) |
+| GET | `/api/v1/bot-types` | Active bot types: `[{ id, code, name, description }]` |
+| GET | `/api/v1/bots?type={code}` | Active bots, optionally filtered by type code |
+| GET | `/api/v1/bots/{botId}` | One bot, or 404 with `{ "detail": "Bot not found" }` |
+
+**The bot response must match the frontend's `Bot` type exactly:**
+```json
+{
+  "id": "1",
+  "name": "HR_Policy_Rag_bot",
+  "type": "rag",
+  "description": "…",
+  "endpointUrl": "https://placeholder.invalid/rag/hr-policy/ask"
+}
+```
+- `id` is the integer `bot_id` returned **as a string**.
+- `type` is the bot type's `code`.
+- `endpointUrl` may be `null`.
+- JSON keys are camelCase.
+
+**Configuration (environment variables only, never hard-coded):**
+- `DATABASE_URL`: the Supabase **session pooler** connection string. Convert it
+  to the `postgresql+psycopg://` scheme in code, and require SSL.
+- `ALLOWED_ORIGINS`: comma-separated list (e.g.,
+  `http://localhost:5173,https://<app>.vercel.app`)
+- `PORT`: set by Railway; default 8000 locally
+
+**Other requirements:**
+- `/health` runs `select 1`, and also confirms pgvector is installed
+  (`select extversion from pg_extension where extname = 'vector'`). It returns
+  `{ "status": "ok", "db": "ok", "pgvector": "<version>" }`, or a degraded status
+  with a clear reason if either check fails.
+- Structure `db.py` so the future RAG endpoints can reuse the same engine and
+  connection pool. Don't open a second pool to the same database.
+- Add `pgvector` (the Python package) to `requirements.txt` so vector columns can be
+  mapped later, but don't add any vector models or endpoints in this step.
+- CORS allows only the origins in `ALLOWED_ORIGINS`, with GET/POST/PUT/DELETE
+  methods.
+- Use connection pooling with `pool_pre_ping=True` and a small pool (5) to suit
+  Supabase's free tier.
+- Return clean JSON errors. Never leak stack traces or connection strings.
+- The start command must be
+  `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Put it in `railway.json`
+  with health check path `/health`.
+- Tests: use pytest + FastAPI TestClient. Cover the response shape (camelCase, id as
+  string, nullable endpointUrl), the type filter, an invalid type, the 404 case,
+  and the `/health` response.
+
+## 3. Frontend changes (in `V3/frontend`)
+1. Add `src/services/http.ts`: a small `fetch` wrapper that reads
+   `import.meta.env.VITE_API_BASE_URL`, throws useful errors, and parses JSON.
+2. Add `getBotTypes()`. Make `getBots(type?)` and `getBot(id)` call the API.
+   **Test Arena and Reports must keep using the existing mock bots** until they are
+   migrated. Check every caller of `getBots` / `getBot` / `BotSelector`, and
+   give the Playground the API source while the other tabs keep the mock source
+   (e.g., a `source` prop on `BotSelector`, or separate mock functions). Both tabs
+   must keep working.
+3. In the Playground, the Bot Type dropdown loads from `/api/v1/bot-types`, showing
+   `name` and using `code` as the value. Ignore unknown codes, with a console warning.
+4. Change `Bot.endpointUrl` to `string | null`. `EndpointLine` drops the
+   "(mocked)" label and shows "Not configured yet" when the URL is null.
+5. Show proper loading and error states in the Playground if the API is down.
+6. Add `.env.example` with `VITE_API_BASE_URL=http://localhost:8000`, and add `.env`
+   to `.gitignore`.
+7. Add `vercel.json` with an SPA rewrite (all routes → `/index.html`) so React
+   Router routes don't return 404 on refresh.
+8. `npm run build` and `npm test` must still pass.
+
+# SPECIAL INSTRUCTIONS
+- **No secrets in code or git.** Only `.env.example` files with placeholder values.
+- Keep the API **read-only** in this step. Write endpoints come later.
+- Both the relational and vector tables live in the `public` schema of the same
+  Supabase project. Keep RLS enabled with no policies on all tables, so only the
+  backend connection can access them.
+- Use a consistent naming style: snake_case in the database, camelCase in JSON.
+- Keep it simple: no auth or ORM migrations framework yet. Plain numbered SQL
+  migration files are enough.
+
+# SCOPE BOUNDARY
+Do **not** build the chatbot backends, real chat/classify calls, RAG ingestion or
+search endpoints, Test Arena or Reports APIs, or authentication. Do not deploy
+anything. Only produce code, tests, and docs.
+
+# EXPECTED OUTPUT
+1. The `backend/ui-api/` project, with both migration files, tests,
+   `requirements.txt`, `.env.example`, `railway.json`, and a README covering local
+   run, endpoints, environment variables, and the order to run the migrations.
+2. The frontend changes described above, with build and tests passing.
+3. A short summary containing:
+   - Files created and changed
+   - Local test commands and their results
+   - Anything to do manually before deploying (e.g., running both migrations in
+     Supabase, in order)
+
+
+# ============================================================
+# APPENDIX: DEPLOYMENT STEPS (for the human, not the agent)
+# ============================================================
+
+## Step 0: Before you start
+1. Run the prompt above and build the code.
+2. Push the V3 repo to GitHub (StatusNeo_Assignment_V3).
+3. Run `git status` first and check that no `.env` file or API key is staged.
+
+## Step 1: Supabase (one database for relational + vector data)
+1. supabase.com → New project (or reuse the RAG project).
+2. Choose a region; use the same one on Railway.
+3. Database → Extensions → search "vector" → turn it on.
+4. SQL Editor → run both migrations, in order:
+   - 000_rag_schema.sql   (vector: documents, document_chunks, search functions)
+   - 001_bot_registry.sql (relational: bot_types, bots, seed data)
+5. Verify:
+     select table_name from information_schema.tables
+     where table_schema = 'public' order by 1;
+     -- Expected: bot_types, bots, document_chunks, documents
+
+     select extversion from pg_extension where extname = 'vector';
+     -- Expected: a version number
+
+     select b.bot_id, b.bot_name, t.code, b.bot_url
+     from bots b join bot_types t using (bot_type_id);
+     -- Expected: 6 bots
+6. Connect (top bar) → Session pooler → copy the URI, and replace [YOUR-PASSWORD].
+   Use the Session pooler, NOT the direct connection (direct is IPv6-only).
+
+## Step 2: Test locally
+   cd ~/Documents/StatusNeo/V3/backend/ui-api
+   python3 -m venv .venv && source .venv/bin/activate
+   pip install -r requirements.txt
+   cp .env.example .env   # set DATABASE_URL, ALLOWED_ORIGINS=http://localhost:5173
+   uvicorn app.main:app --reload
+Check http://localhost:8000/health and http://localhost:8000/api/v1/bots?type=rag,
+then run the frontend with VITE_API_BASE_URL=http://localhost:8000.
+
+## Step 3: Railway (UI API)
+1. railway.com → New Project → Deploy from GitHub repo → StatusNeo_Assignment_V3.
+2. Service → Settings:
+   - Root Directory: backend/ui-api
+   - Region: same as / closest to Supabase
+   - Start command + health check come from railway.json
+     (otherwise: uvicorn app.main:app --host 0.0.0.0 --port $PORT, health check /health)
+3. Variables:
+   - DATABASE_URL    = Supabase session pooler string
+   - ALLOWED_ORIGINS = http://localhost:5173   (add the Vercel URL in Step 5)
+   - Do NOT set PORT (Railway provides it)
+4. Settings → Networking → Generate Domain.
+5. Check https://<railway-url>/health → {"status":"ok","db":"ok","pgvector":"..."}
+   and https://<railway-url>/api/v1/bots → 6 bots.
+6. Settings → Usage → set a spending limit.
+
+## Step 4: Vercel (frontend)
+1. vercel.com → Add New → Project → import StatusNeo_Assignment_V3.
+2. Root Directory: frontend. Framework: Vite. Keep the default build/output settings.
+3. Environment Variables: VITE_API_BASE_URL = https://<railway-url> (no trailing slash).
+4. Deploy, and copy the Vercel URL.
+
+## Step 5: Connect them
+1. Railway → Variables:
+   ALLOWED_ORIGINS=http://localhost:5173,https://<your-app>.vercel.app
+2. Open the Vercel URL → Playground → pick a bot type and bot. The data now comes
+   from Supabase.
+3. Prove it: in Supabase run
+     update bots set bot_url = 'https://placeholder.invalid/test' where bot_id = 1;
+   then refresh the Playground. The new URL should appear.
+
+## Troubleshooting
+- CORS error in the browser       → add the exact Vercel URL to ALLOWED_ORIGINS
+- Frontend calls localhost/undefined → VITE_ vars are set at build time: set in Vercel, then Redeploy
+- 404 on refresh on Vercel        → check frontend/vercel.json (SPA rewrite) exists
+- Railway "network unreachable"   → use the Session pooler string, not the direct one
+- "Application failed to respond" → start command must use --port $PORT
+- /health shows db or pgvector error → check the password, unpause the Supabase
+  project, and enable the vector extension

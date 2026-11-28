@@ -8,6 +8,14 @@ export interface Bot {
   name: string;
   type: BotType;
   description: string;
-  /** Mocked endpoint URL; the real one will come from the backend registry. */
-  endpointUrl: string;
+  /** Endpoint URL from the bot registry. `null` = not configured yet. */
+  endpointUrl: string | null;
+}
+
+/** A bot type as returned by GET /api/v1/bot-types. `code` is what the UI switches on. */
+export interface BotTypeInfo {
+  id: string;
+  code: BotType;
+  name: string;
+  description: string | null;
 }
