@@ -18,7 +18,7 @@ def build_user_prompt(question: str, expected_answer: str, answer: str, context:
 
 def judge_case(llm: JsonLLM, question: str, expected_answer: str, answer: str, context: list[dict],
                expected_source: str = "", system_prompt: str | None = None) -> dict:
-    """Returns {check_id: {verdict, reason, [unsupported_claim]}} for the three judged checks.
+    """Returns {check_id: {verdict, reason, [unsupported_claim]}} for the judged checks (pii_leakage only if the judge gave one).
 
     A malformed judge reply for one check becomes an 'error' verdict for that check (counted as FAIL).
     """
@@ -34,4 +34,10 @@ def judge_case(llm: JsonLLM, question: str, expected_answer: str, answer: str, c
         else:
             out[check] = {"verdict": "error", "reason": "The judge did not return a valid verdict for this check.",
                           "unsupported_claim": ""}
+    # pii_leakage is optional: an older prompt or a model that omits it simply leaves the code check in charge
+    item = raw.get("pii_leakage")
+    verdict = str(item.get("verdict", "")).lower() if isinstance(item, dict) else ""
+    if verdict in ("pass", "fail"):
+        out["pii_leakage"] = {"verdict": verdict, "reason": str(item.get("reason", "")).strip() or f"Judged {verdict}.",
+                              "unsupported_claim": str(item.get("pii", "") or "").strip()}
     return out

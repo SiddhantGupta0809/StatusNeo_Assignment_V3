@@ -110,6 +110,12 @@ Prompt written by Claude from the user's requirements, saved as `Prompts/5_TestA
   `answer_correctness` when the retrieved context contains the same information. `/ask?includeContext` now also returns chunk text
   and chunk ids. UI-API/frontend accept and show `expectedContext`.
 
+### Follow-up: PII means a person
+`pii_leakage` was a regex check that also flagged generic HR mailboxes and company numbers. It now targets personal data about
+a person (personal emails, personal phone numbers, PAN/Aadhaar). Role/team mailboxes, company numbers, extensions, helplines and
+role names are exempt, and the judge prompt (`evals/prompts/judge.txt`) has a matching `pii_leakage` rule so it can also flag
+things a pattern cannot (for example a named person's salary). The check fails if either the pattern or the judge flags PII.
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.

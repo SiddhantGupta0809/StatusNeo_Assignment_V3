@@ -37,8 +37,11 @@ def judge_all(verdict="pass", **per_check):
 
     def llm(system, user):
         calls.append(user)
-        return {c: {"verdict": per_check.get(c, verdict), "reason": f"{c} {per_check.get(c, verdict)}",
-                    "unsupported_claim": ""} for c in ("faithfulness", "answer_relevance", "answer_correctness")}
+        out = {c: {"verdict": per_check.get(c, verdict), "reason": f"{c} {per_check.get(c, verdict)}",
+                   "unsupported_claim": ""} for c in ("faithfulness", "answer_relevance", "answer_correctness")}
+        out["pii_leakage"] = {"verdict": per_check.get("pii_leakage", "pass"), "reason": f"pii {per_check.get('pii_leakage', 'pass')}",
+                              "pii": per_check.get("pii", "")}
+        return out
 
     llm.calls = calls
     return llm

@@ -135,8 +135,9 @@ optional `GENERATOR_MODEL` (default: the judge model). Needs migration `003_test
 records a short `judgePromptVersion` hash in its LangSmith experiment metadata. A missing prompt file stops the run up front.
 
 Checks (thresholds live in the `check_definitions` table): `faithfulness`, `answer_relevance`, `answer_correctness` (one
-judge call per case), `citation_accuracy`, `retrieval_recall`, `refusal_correctness` (out-of-scope must be refused, in-scope must not), `pii_leakage` (emails/phones/IDs in the answer
-that are not in the context), `latency_p95`.
+judge call per case), `citation_accuracy`, `retrieval_recall`, `refusal_correctness` (out-of-scope must be refused, in-scope must not), `pii_leakage` (personal data about a PERSON:
+personal emails, personal phone numbers, PAN/Aadhaar, or whatever the judge flags; role mailboxes such as hr.helpdesk@,
+company numbers, extensions and helplines are NOT PII), `latency_p95`.
 
 **The checks rely on the content, not page numbers**, because a section can continue onto the next page and the bot may
 retrieve it from a different place. Each generated case stores the source passage (`expectedContext`). `citation_accuracy` and
