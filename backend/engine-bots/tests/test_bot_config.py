@@ -73,3 +73,13 @@ def test_a_new_bot_folder_is_discovered_with_no_code_changes(tmp_path):
     bots = discover_bots(tmp_path)
     assert sorted(bots) == ["company_hr_policy", "ecommerce_policy"]
     assert bots["ecommerce_policy"].display_name == "E-commerce Policy Assistant"
+
+
+def test_the_hr_prompt_answers_from_partial_context_but_keeps_the_refusal_opening(hr_config):
+    """The prompt must not make the model refuse a broad question whose answer IS in the context (a real regression),
+    and its refusal opening must match what the bot uses to detect a refusal."""
+    prompt = hr_config.system_prompt
+    assert "ANSWER with it, even when it only covers part of the question" in prompt and "what is the X policy" in prompt
+    opening = hr_config.refusal_message.split(".")[0].strip()
+    assert f'"{opening}."' in prompt, "the prompt's refusal opening and refusal_message drifted apart"
+    assert "Never guess or fill gaps from outside knowledge" in prompt and "Answer ONLY" in prompt

@@ -166,6 +166,13 @@ Prompt `Prompts/9_RAG_Playground_And_Retrieval_Metrics.txt` (reviewed: threshold
 - **Verified:** engine 282, UI-API 41, frontend 58 tests; migration 006 twice on a scratch Postgres; the real handbook ingested with stand-in embeddings, a RAG test set built from real stored chunks run
   through the real runner (stored scores matched hand calculation: 1.00, 0.50, N/A, 0.75 page-rule), and the browser flow for the Playground panel and the results drawer. No real OpenAI/LangSmith call.
 
+### Fix: the HR bot refused broad questions it could answer
+Observed in the Playground: "what is the exit policy" was refused although the Exit Policy chunks were retrieved and sent to the model (the model, not the similarity threshold,
+refused). Reproduced with the real prompt and `gpt-4o-mini` on a context built from the same chunks. Cause: answering rule 4 told the model to refuse unless the context "contains the
+answer", which it read strictly for broad "what is X" questions. Fix: `rag/company_hr_policy/prompts/system.txt` now says to answer with relevant context even if it covers only part of the
+question (summarising a policy's purpose, scope and rules) and to refuse only when the context has NOTHING relevant. Checked on the same context: the broad question is answered, a specific one
+still is, and two unanswerable questions (stock options, paternity leave) are still refused. Note: changing a `check_definitions` threshold never affects the Playground; thresholds only decide test-run verdicts.
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.
