@@ -1,0 +1,37 @@
+kb_slug: company_hr_policy
+display_name: Company HR Policy Assistant
+document_title: Company Policy Handbook
+document_file: Company_Policy_Handbook_v1.0.pdf   # shown in citations
+bot_name: HR_Policy_Rag_bot                       # row in the bots table (for query_logs)
+embedding_model: text-embedding-3-small           # must match knowledge_bases.embedding_model
+embedding_dims: 1536
+refusal_message: >-
+  I couldn't find this in the Company Policy Handbook. Please contact the HR Helpdesk at
+  hr.helpdesk@nexora.example or extension 4000.
+chunking:
+  target_tokens: 400        # child chunk target
+  max_tokens: 500
+  min_tokens: 80            # smaller sections merge with the next sibling
+  overlap_tokens: 50        # only inside one subsection
+  tokenizer: cl100k_base
+retrieval:
+  candidate_k: 20           # from hybrid_search
+  final_k: 6                # sent to the LLM
+  min_similarity: 0.30      # below this for the best chunk -> refuse
+  expand_to_parent: true
+  max_context_tokens: 6000
+generation:
+  provider: openai          # openai (uses OPENAI_API_KEY) or groq (needs GROQ_API_KEY)
+  model: gpt-4o-mini
+  temperature: 0.1
+  max_tokens: 700
+history:
+  max_turns: 4              # previous turns used to rewrite follow-up questions
+cleaning:
+  drop_first_page: true     # the cover page
+  drop_page_titles: ["Document Control", "Table of Contents"]
+special_sections:           # headings that get their own chunk type
+  faq: ["Frequently Asked Questions"]
+  table_row: ["Summary of Timelines"]
+  glossary: ["Glossary"]
+  contacts: ["Key Contacts"]

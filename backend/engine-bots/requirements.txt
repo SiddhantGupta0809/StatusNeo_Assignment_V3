@@ -1,0 +1,17 @@
+fastapi>=0.115,<1.0
+uvicorn>=0.32,<1.0
+psycopg[binary]>=3.2.3,<4.0
+psycopg_pool>=3.2,<4.0
+pgvector>=0.3.6,<1.0
+openai>=1.50,<4.0
+groq>=0.11,<2.0
+tiktoken>=0.8,<1.0
+pymupdf>=1.24,<3.0
+pymupdf4llm>=2.2,<3.0
+pydantic>=2.9,<3.0
+pydantic-settings>=2.6,<3.0
+PyYAML>=6.0,<7.0
+tenacity>=9.0,<10.0
+httpx>=0.27,<1.0       # Storage upload in scripts/ingest.py --upload, and FastAPI's TestClient
+# --- tests ---
+pytest>=8.3,<10.0

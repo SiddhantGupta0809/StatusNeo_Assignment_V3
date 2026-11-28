@@ -1,0 +1,485 @@
+# ROLE
+You are a senior AI/ML Backend Engineer specializing in Retrieval-Augmented Generation
+(RAG) systems, document parsing, and PostgreSQL + pgvector. You build clean, tested,
+config-driven Python services that are cheap to run and easy to extend.
+
+# CONTEXT
+We are building an **AI Audit App**. Already done and working:
+- **Frontend** (React + TS + Vite, on Vercel): `V3/frontend`
+- **UI API** (FastAPI, on Railway): `V3/backend/UI-API`. Serves the bot registry.
+- **Database** (one Supabase project, Postgres + pgvector, shared by relational and
+  vector data). Migrations live in `V3/backend/database/migrations/`:
+  - `000_rag_schema.sql`: `documents`, `document_chunks` (vector(1536), generated
+    `fts` tsvector), `match_chunks()`, `hybrid_search()`, private Storage bucket
+    `policy-documents`. These tables are currently **empty**.
+  - `001_bot_registry.sql`: `bot_types` (codes `rag` / `conversational` /
+    `classifier`), `bots` (incl. `HR_Policy_Rag_bot` with a placeholder `bot_url`).
+
+**Read both migration files and the UI-API code before you start**, and match their
+style (naming, idempotency, RLS, triggers, config handling).
+
+We now need an **Engine**: one backend service, deployed on Railway, that hosts
+**many bots**. For example:
+- RAG bots: Company HR Policy (first), E-commerce Policy (later)
+- Conversational RAG bot over public bank documents from the internet (later)
+
+The frontend picks a bot, gets its `bot_url` from the UI API, and calls that URL on
+the Engine.
+
+**This task builds the Engine core and the first bot: `company_hr_policy`.**
+
+Source document: `V3/Company_Policy_Handbook_v1.0.pdf` (~40 pages). It has a cover
+page, a document control page, a table of contents, 9 policies (each with an ID like
+POL-HR-003, H1/H2/H3 headings, numbered clauses, Timelines, and an FAQ), plus
+Appendix A (timelines table), Appendix B (glossary), and Appendix C (contacts).
+Every page except the cover has a header and a footer ("Page X of Y",
+"Internal – Confidential").
+
+**Models:**
+- Embeddings: OpenAI `text-embedding-3-small` (1536 dims) via `OPENAI_API_KEY`
+- Generation: Groq via `GROQ_API_KEY`. Default model `llama-3.3-70b-versatile`,
+  configurable per bot. Check that the model is still listed on Groq. If it isn't,
+  pick the closest current Llama 70B-class model and say so in your summary.
+
+# TASK
+
+## Part 1: Database migration `002_rag_engine.sql`
+Location: `V3/backend/database/migrations/002_rag_engine.sql`. It must be idempotent,
+keep RLS enabled with no policies on every new table, and use `updated_at` triggers
+like 001.
+
+### 1.1 New tables
+**`knowledge_bases`**: a collection of documents a bot can search.
+| Column | Type | Notes |
+|---|---|---|
+| kb_id | int identity PK | |
+| slug | text unique not null | e.g., `company_hr_policy`. Matches the bot folder name and API route. |
+| name | text not null | |
+| description | text | |
+| embedding_model | text not null default 'text-embedding-3-small' | One model per KB; never mix |
+| embedding_dims | int not null default 1536 | |
+| chunking_config | jsonb not null default '{}' | Settings used for the current chunks |
+| is_active | boolean not null default true | |
+| created_at, updated_at | timestamptz | |
+
+**`bot_knowledge_bases`**: many-to-many between bots and knowledge bases.
+`bot_id` FK → bots (on delete cascade), `kb_id` FK → knowledge_bases (on delete
+cascade), primary key `(bot_id, kb_id)`, `created_at`.
+
+**`document_sections`**: parent sections for small-to-big retrieval.
+| Column | Type | Notes |
+|---|---|---|
+| section_id | bigint identity PK | |
+| document_id | uuid FK → documents, on delete cascade | |
+| kb_id | int FK → knowledge_bases | |
+| parent_section_id | bigint self-FK, nullable | policy → subsection |
+| level | int not null | 1 = policy / appendix, 2 = subsection |
+| section_order | int not null | Order within the document |
+| heading | text not null | |
+| section_path | text not null | "Leave Policy (POL-HR-003) > Sick Leave > Timelines" |
+| policy_id | text | e.g., POL-HR-003 |
+| content | text not null | Full section text |
+| token_count | int | |
+| page_start, page_end | int | |
+| created_at | timestamptz | |
+
+**`ingestion_runs`**: one row per ingestion attempt.
+`run_id` uuid PK, `kb_id` FK, `document_id` FK nullable, `status`
+(`running` / `succeeded` / `failed` / `skipped`, CHECK), `chunks_created` int,
+`sections_created` int, `tokens_embedded` int, `chunking_config` jsonb (snapshot),
+`error` text, `started_at`, `finished_at`.
+
+**`query_logs`**: one row per question asked. The Audit App uses it for evidence and
+latency.
+`query_id` uuid PK, `bot_id` FK, `kb_id` FK, `question` text, `history_turns` int,
+`retrieved_chunk_ids` bigint[], `similarity_scores` float8[], `answer` text,
+`refused` boolean (true when the bot said it couldn't find the answer), `model` text,
+`prompt_tokens` int, `completion_tokens` int, `retrieval_ms` int,
+`generation_ms` int, `total_ms` int, `error` text, `created_at`.
+Index on `(bot_id, created_at desc)`.
+
+### 1.2 Changes to existing tables (they are empty, so altering them is safe)
+**`documents`:**
+- add `kb_id int not null` FK → knowledge_bases
+- replace the global `unique (checksum)` with `unique (kb_id, checksum)`
+- add `status` text not null default 'pending', CHECK in
+  (`pending`, `processing`, `ready`, `failed`)
+- add `source_type` text not null default 'pdf', CHECK in (`pdf`, `web`)
+- add `source_url` text (for future web documents)
+- add `is_current` boolean not null default true
+- index on `(kb_id, is_current)`
+
+**`document_chunks`:**
+- add `kb_id int not null` FK → knowledge_bases (copied from documents on purpose,
+  so searches can filter without a join)
+- add `section_id bigint` FK → document_sections (on delete cascade)
+- add `chunk_type` text not null default 'text', CHECK in
+  (`text`, `faq`, `table_row`, `glossary`, `contacts`)
+- add `embed_text` text not null: the exact text that was embedded (contextual header
+  + content). `content` stays as clean text for display and citations.
+- add `content_hash` text (SHA-256 of `embed_text`)
+- index on `kb_id`
+- rebuild the `fts` generated column from `section_heading`, `policy_id`, and
+  `content`, if needed so that it still works
+
+### 1.3 Search functions
+Replace `match_chunks` and `hybrid_search` with versions that:
+- take a **required `filter_kb_id int`** parameter
+- only search chunks whose document has `is_current = true` and `status = 'ready'`
+- also return `chunk_type`, `section_id`, `section_path`, and the document title
+- run `set local hnsw.iterative_scan = relaxed_order` inside the function, so
+  filtered HNSW searches still return k rows (pgvector ≥ 0.8; skip it if the
+  version is older)
+- keep the `security`, `search_path`, and grants pattern from 000 (only
+  `service_role` / the backend role can call them)
+
+Drop the old function signatures first (`drop function if exists … (old args)`), so
+there aren't two overloads.
+
+### 1.4 Seed data
+- A knowledge base `company_hr_policy` ("Company HR Policy").
+- A link from `HR_Policy_Rag_bot` → `company_hr_policy` in `bot_knowledge_bases`.
+- Use `on conflict do nothing` for both.
+
+## Part 2: Engine service, `V3/backend/engine-bots/`
+**Stack:** Python 3.12, FastAPI, uvicorn, psycopg 3 (`psycopg[binary]`, plus
+`psycopg_pool`), `pgvector` (Python), `openai`, `groq`, `tiktoken`, `pymupdf` +
+`pymupdf4llm`, pydantic v2, pydantic-settings, PyYAML, tenacity (retries), pytest.
+
+### 2.1 Folder layout
+```
+backend/engine-bots/
+  app/
+    main.py                 # FastAPI app, CORS, /health, routers
+    config.py               # env settings
+    db.py                   # one shared connection pool
+    routers/rag.py          # POST /rag/{kb_slug}/ask, GET /rag/{kb_slug}/info
+  core/                     # shared by EVERY bot: no bot-specific code here
+    parsing.py              # PDF → clean Markdown blocks with page numbers
+    cleaning.py             # remove cover/control page/TOC/headers/footers
+    chunking.py             # section tree → parent sections + child chunks
+    embeddings.py           # OpenAI batch embedding with retries
+    store.py                # DB writes (one transaction) + reads
+    retrieval.py            # hybrid search + parent expansion + threshold
+    generation.py           # Groq call, prompt assembly, citations
+    ingest.py               # orchestrates an ingestion run (used by the CLI)
+    bot_config.py           # loads + validates a bot's config.yaml
+  rag/
+    company_hr_policy/
+      config.yaml
+      prompts/system.txt
+      data/Company_Policy_Handbook_v1.0.pdf   # copy from V3/
+      __init__.py
+  scripts/
+    ingest.py               # CLI entry point (see Part 4)
+  tests/
+  requirements.txt
+  .env.example
+  railway.json
+  README.md
+```
+Bot registration is **config-driven**. Adding `rag/ecommerce_policy/` with its own
+`config.yaml` and prompt must work with **no changes to `core/` or `app/`**. On
+startup, the app discovers bots by scanning `rag/*/config.yaml`.
+
+### 2.2 `config.yaml` (example for company_hr_policy)
+```yaml
+kb_slug: company_hr_policy
+display_name: Company HR Policy Assistant
+document_title: Company Policy Handbook
+chunking:
+  target_tokens: 400        # child chunk target
+  max_tokens: 500
+  min_tokens: 80            # smaller sections merge with the next sibling
+  overlap_tokens: 50        # only inside one subsection
+  tokenizer: cl100k_base
+retrieval:
+  candidate_k: 20           # from hybrid_search
+  final_k: 6                # sent to the LLM
+  min_similarity: 0.30      # below this for the best chunk → refuse
+  expand_to_parent: true
+  max_context_tokens: 6000
+generation:
+  provider: groq
+  model: llama-3.3-70b-versatile
+  temperature: 0.1
+  max_tokens: 700
+history:
+  max_turns: 4              # previous turns used to rewrite follow-up questions
+```
+
+### 2.3 Chunking strategy: structure-aware + parent-child + contextual headers
+Implement it in `core/chunking.py`, driven by the config:
+
+1. **Parse** with `pymupdf4llm` to Markdown, keeping the page number for every
+   block.
+2. **Clean:** drop the cover page, document control page, and table of contents.
+   Strip repeated headers and footers (any line that appears on most pages, plus
+   "Page X of Y" patterns). Normalize whitespace, and fix words split across lines
+   by hyphens.
+3. **Build the section tree:** H1 = policy or appendix (capture the policy ID with a
+   regex like `POL-[A-Z]+-\d{3}`), H2 = subsection (Purpose, Scope, Definitions,
+   Policy Details, Procedure, Timelines, Roles, Exceptions, Non-Compliance, FAQ).
+   Each H2 becomes a row in `document_sections` (the **parent**).
+4. **Child chunks:**
+   - A subsection of `max_tokens` or fewer becomes one chunk.
+   - A longer one is split on numbered clause boundaries (e.g., `3.4.1`), then on
+     paragraphs, then on sentences, aiming for `target_tokens`, with
+     `overlap_tokens` of overlap **inside that subsection only**.
+   - A subsection under `min_tokens` merges with the next subsection of the
+     **same policy**.
+   - **A chunk never crosses a policy boundary.**
+5. **Special content:**
+   - FAQ: one chunk per Q&A pair, `chunk_type = 'faq'`.
+   - Appendix A (timelines table): turn each row into a sentence
+     ("Leave Policy (POL-HR-003): Sick leave must be applied for within 2 working
+     days of return."), `chunk_type = 'table_row'`. Group up to about 5 rows per
+     chunk by policy.
+   - Appendix B (glossary): one chunk per term or small group,
+     `chunk_type = 'glossary'`.
+   - Appendix C (contacts): one chunk, `chunk_type = 'contacts'`.
+6. **Contextual header:** `embed_text = "{document_title} > {section_path}\n{content}"`.
+   Embed `embed_text`; store the clean text in `content`.
+7. Count tokens with `tiktoken` (`cl100k_base`).
+
+Expected result for this PDF: roughly 80–120 chunks and 40–60 parent sections. Log
+the actual stats.
+
+### 2.4 Retrieval + generation: `POST /rag/{kb_slug}/ask`
+**Request** (matches the frontend's `sendMessage(bot, message, history)`):
+```json
+{ "message": "How many sick leave days do I get?",
+  "history": [ { "role": "user", "content": "…" }, { "role": "assistant", "content": "…" } ] }
+```
+**Response** (matches the frontend's `ChatReply`, where
+`SourceRef = { document, page }`; extra fields are allowed):
+```json
+{
+  "content": "You are entitled to 12 days of sick leave per year … [1]",
+  "citations": [ { "document": "Company_Policy_Handbook_v1.0.pdf", "page": 14,
+                   "policyId": "POL-HR-003", "section": "Leave Policy > Sick Leave",
+                   "chunkId": 42, "score": 0.81 } ],
+  "latencyMs": 1430,
+  "refused": false,
+  "queryId": "uuid"
+}
+```
+**Flow:**
+1. Look up the bot config by `kb_slug` (404 if unknown) and its `kb_id` in the DB.
+2. If there is history, use Groq to rewrite the question into a standalone question
+   (only the last `history.max_turns` turns). Otherwise use the message as is.
+3. Embed the question with the KB's `embedding_model`.
+4. Call `hybrid_search(query_text, query_embedding, filter_kb_id, candidate_k)`.
+5. Keep the top `final_k` and remove chunks whose parent sections duplicate each
+   other. If `expand_to_parent` is set, replace chunks with their parent section
+   while staying under `max_context_tokens`.
+6. **Refusal rule:** if there are no results, or the best semantic similarity is
+   below `min_similarity`, return a fixed answer ("I couldn't find this in the
+   Company Policy Handbook. Please contact HR at …"), with `refused: true`, empty
+   citations, and **no Groq call**.
+7. Otherwise call Groq with the bot's `prompts/system.txt` and numbered context
+   blocks (`[1] (POL-HR-003, p.14) …`). The prompt must say:
+   - answer only from the context
+   - cite blocks as [n]
+   - say so plainly if the context doesn't contain the answer
+   - quote numbers of days exactly
+   - never invent policies
+8. Build `citations` from the blocks actually cited, in order and without
+   duplicates (fall back to all blocks used if none are cited).
+9. Write a `query_logs` row with all fields and timings. **A logging failure must
+   never fail the request.**
+10. Measure `latencyMs` from the start of the request to the response.
+
+Also add:
+- `GET /rag/{kb_slug}/info`: display name, model names, KB stats (document
+  version, chunk count, last ingestion).
+- `GET /health`: `{ status, db, pgvector, bots: [slugs] }`. It must not call OpenAI
+  or Groq.
+
+**`prompts/system.txt` for HR:** a professional, friendly HR policy assistant for a
+fictional company. Answer in short paragraphs or bullets, always cite, refer
+sensitive cases (harassment, medical, legal) to HR with the contact from the
+handbook, and never give legal advice.
+
+### 2.5 Service requirements
+- Environment variables: `DATABASE_URL` (Supabase session pooler),
+  `OPENAI_API_KEY`, `GROQ_API_KEY`, `ALLOWED_ORIGINS`, `PORT`. Never hard-code
+  secrets. Provide `.env.example`.
+- One shared `psycopg_pool` (small, e.g., max 5), with `register_vector` on
+  connect.
+- CORS limited to `ALLOWED_ORIGINS`.
+- Timeouts and retries (tenacity, exponential backoff) for OpenAI and Groq. On
+  failure, return a clean 502 JSON error, never a stack trace.
+- Validate input: `message` 1–2000 characters, at most 20 history turns.
+- `railway.json`: start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health
+  check `/health`.
+
+## Part 3: Tests (pytest)
+- **Chunking**, using small synthetic Markdown fixtures (no PDF or network needed):
+  - headers and footers are removed
+  - no chunk crosses a policy boundary
+  - chunks stay within `max_tokens`
+  - one chunk per FAQ Q&A pair
+  - each table row becomes a sentence
+  - small sections are merged
+  - `embed_text` starts with the section path
+- **Config loading:** a valid config loads; an invalid one raises a clear error.
+- **Bot discovery:** a temporary second bot folder is picked up with no code changes.
+- **`/ask`**, with the embeddings, Groq, and DB mocked:
+  - the response shape matches `ChatReply`
+  - low similarity → `refused: true` and Groq is not called
+  - citations come only from cited blocks
+  - an unknown slug → 404
+  - a logging failure doesn't fail the request
+- **`/health`** never calls the LLM providers.
+- Mark one optional **integration test** with `@pytest.mark.integration`. It runs
+  only when `DATABASE_URL` and the API keys are set, and asks a real question
+  end to end.
+
+## Part 4: Seeding: ingestion CLI (runs locally, writes to Supabase)
+Command:
+```
+python -m scripts.ingest --bot company_hr_policy [--pdf PATH] [--dry-run] [--force] [--test-query "TEXT"] [--upload]
+```
+- `--pdf` defaults to the PDF in the bot's `data/` folder.
+- **`--dry-run`:** parse, clean, and chunk only. Write
+  `rag/<bot>/chunks_preview.jsonl` (gitignored) and print stats: chunk count by
+  type, token min/avg/max, section count, and pages covered. **No OpenAI calls and
+  no DB writes.**
+- **Real run:**
+  1. Compute the SHA-256 checksum. If a `ready` document with the same checksum
+     exists in this KB and `--force` isn't set, record an `ingestion_runs` row
+     with status `skipped` and exit 0.
+  2. Insert `ingestion_runs` (`running`) and `documents` (`processing`, `kb_id`,
+     title, version, checksum, page_count, `source_type = 'pdf'`).
+  3. Parse → clean → chunk (the same code as the dry run).
+  4. Embed `embed_text` in batches of about 100 per OpenAI request, with retries.
+  5. In **one transaction**:
+     - insert the sections, then the chunks (with `kb_id`, `section_id`,
+       `embedding`, `content_hash`)
+     - set `is_current = false` on older documents in the same KB
+     - set the document to `ready`
+     - update the KB's `chunking_config`
+     - finish the run as `succeeded` with its counts
+  6. On any error: roll back, set the run to `failed` with the error message (in a
+     separate transaction), and exit 1.
+  7. `--force` with the same checksum deletes that document's existing sections
+     and chunks (cascade) and rebuilds them.
+- **`--upload`:** also upload the PDF to the private Storage bucket
+  `policy-documents` at `<kb_slug>/<checksum>.pdf`, and save
+  `documents.storage_path`.
+- **`--test-query`:** after ingesting (or on its own), embed the query, run
+  `hybrid_search`, and print the top 5 chunks with their scores, section paths, and
+  pages, without calling the LLM.
+- Print a final summary: document ID, sections, chunks, tokens embedded, estimated
+  cost (tokens × $0.02 / 1M), and duration.
+
+# SPECIAL INSTRUCTIONS
+1. **No secrets in code or git.** Add `.env`, `chunks_preview.jsonl`, and `.venv` to
+   `.gitignore`.
+2. **Keep bot code separate from engine code.** `core/` never imports from `rag/<bot>/`.
+   Everything bot-specific (slug, prompt, thresholds, model) lives in the bot's
+   folder.
+3. **Search is always limited to one KB.** Every retrieval call passes `kb_id`, and
+   there is no code path that searches across all KBs.
+4. **Use the same embedding model for ingestion and queries,** read from
+   `knowledge_bases.embedding_model`. Raise an error if the config disagrees with
+   the database.
+5. **Be honest instead of guessing:** below the threshold, refuse rather than let the
+   LLM guess.
+6. **Make the design ready for later bots** (don't build them now):
+   - `source_type = 'web'` with `source_url`, for bank documents fetched from the
+     internet
+   - a `conversational/` folder next to `rag/`, for multi-turn bots with sessions
+7. Use SQL that matches the migrations' style. Use parameterized queries only, never
+   string-formatted SQL.
+8. Keep dependencies minimal and pin compatible version ranges in
+   `requirements.txt`, like UI-API does.
+
+# SCOPE BOUNDARY
+- Do **not** build the e-commerce, bank-documents, or conversational bots. Make sure
+  the design supports them.
+- Do **not** change the frontend or UI-API code. Bot URLs are updated in the DB as a
+  manual step (see the appendix).
+- Do **not** deploy anything, and do **not** run the real ingestion with my keys.
+  Write the code, tests, and docs, and run the **dry run** and the unit tests
+  locally.
+- Do **not** add authentication, or an HTTP endpoint for ingestion. Ingestion is
+  CLI-only.
+
+# EXPECTED OUTPUT
+1. `V3/backend/database/migrations/002_rag_engine.sql`
+2. The `V3/backend/engine-bots/` project as laid out above, with tests,
+   `requirements.txt`, `.env.example`, `railway.json`, and a README covering:
+   - local setup
+   - how to run the dry run, the real ingestion, and test queries
+   - the API contract
+   - how to add a new bot (step-by-step)
+   - the environment variables
+3. The results of `pytest` (unit tests) and the dry run on the real PDF, with chunk
+   stats and 3 sample chunks (one text, one FAQ, one table_row).
+4. A short summary containing:
+   - files created
+   - design decisions and any deviations from this prompt (with reasons)
+   - the Groq model used
+   - the manual steps left for me (see the appendix)
+
+
+# ============================================================
+# APPENDIX: MANUAL STEPS (for the human, not the agent)
+# ============================================================
+
+## Step 1: Apply the migration (Supabase)
+1. SQL Editor → run `backend/database/migrations/002_rag_engine.sql`.
+2. Verify:
+     select slug from knowledge_bases;                         -- company_hr_policy
+     select * from bot_knowledge_bases;                        -- 1 row
+     select proname, pg_get_function_arguments(oid) from pg_proc
+     where proname in ('match_chunks','hybrid_search');        -- both include filter_kb_id
+
+## Step 2: Seed the embeddings from your laptop
+   cd ~/Documents/StatusNeo/V3/backend/engine-bots
+   python3 -m venv .venv && source .venv/bin/activate
+   pip install -r requirements.txt
+   cp .env.example .env     # DATABASE_URL (session pooler), OPENAI_API_KEY, GROQ_API_KEY
+
+   python -m scripts.ingest --bot company_hr_policy --dry-run   # inspect chunks_preview.jsonl
+   python -m scripts.ingest --bot company_hr_policy --upload    # real run (< $0.001)
+   python -m scripts.ingest --bot company_hr_policy --test-query "How many sick leave days do I get?"
+
+Verify in Supabase:
+     select chunk_type, count(*), round(avg(token_count)) from document_chunks group by 1;
+     select count(*) from document_chunks where embedding is null;   -- 0
+     select status, chunks_created, tokens_embedded, error from ingestion_runs
+     order by started_at desc limit 1;                                -- succeeded
+
+Re-seeding: same PDF → skipped. New version → becomes current, and the old one stays
+but is excluded from search. Chunking changed → run with --force.
+
+## Step 3: Run the engine locally
+   uvicorn app.main:app --reload --port 8001
+   curl -X POST localhost:8001/rag/company_hr_policy/ask \
+     -H 'Content-Type: application/json' \
+     -d '{"message":"What is the notice period?","history":[]}'
+
+## Step 4: Deploy the engine on Railway (second service, same project as UI-API)
+1. Railway project → New → GitHub Repo → StatusNeo_Assignment_V3.
+2. Settings → Root Directory: backend/engine-bots. Same region as Supabase.
+3. Variables: DATABASE_URL, OPENAI_API_KEY, GROQ_API_KEY,
+   ALLOWED_ORIGINS=http://localhost:5173,https://<your-app>.vercel.app
+4. Networking → Generate Domain. Check https://<engine-url>/health.
+5. (Optional) Seed using Railway's variables instead of a local .env:
+     railway run python -m scripts.ingest --bot company_hr_policy
+
+## Step 5: Point the HR bot at the engine
+   update bots set bot_url = 'https://<engine-url>/rag/company_hr_policy/ask'
+   where bot_name = 'HR_Policy_Rag_bot';
+The Playground then shows the real endpoint. Wiring the frontend's sendMessage() to
+call it is the next step (a later prompt).
+
+## Troubleshooting
+- 404 on /rag/<slug>/ask → the folder name or config kb_slug doesn't match knowledge_bases.slug
+- Always "couldn't find" → min_similarity too high, or ingestion didn't finish (check ingestion_runs)
+- Wrong-policy answers → check chunks_preview.jsonl for chunks that cross policies
+- Embedding dimension error → the KB's embedding_model/dims don't match the config
+- CORS error → add the Vercel URL to the engine's ALLOWED_ORIGINS
