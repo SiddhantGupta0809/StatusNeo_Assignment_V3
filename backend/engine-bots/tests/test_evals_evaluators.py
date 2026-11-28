@@ -81,7 +81,8 @@ def test_out_of_scope_and_refused_is_correct_and_skips_the_judge():
     assert v["refusal_correctness"] == "pass"
     for c in ("faithfulness", "answer_relevance", "answer_correctness", "citation_accuracy", "retrieval_recall"):
         assert v[c] == "not_applicable", c
-    assert v["pii_leakage"] == "pass" and v["latency_p95"] == "pass"
+    assert v["pii_leakage"] == "pass"
+    assert "latency_p95" not in v  # latency is reported, never judged
 
 
 def test_out_of_scope_but_answered_fails_refusal_and_is_judged_for_faithfulness():
@@ -108,10 +109,10 @@ def test_a_failed_bot_call_makes_every_check_an_error():
     assert "HTTP 502" in res["faithfulness"]["reason"]
 
 
-def test_latency_is_judged_against_the_threshold():
-    assert run(IN_SCOPE, good_output(latency_ms=3000))["latency_p95"]["verdict"] == "pass"
-    slow = run(IN_SCOPE, good_output(latency_ms=3001))["latency_p95"]
-    assert slow["verdict"] == "fail" and "exceeds" in slow["reason"]
+def test_latency_never_changes_a_verdict():
+    fast = verdicts(run(IN_SCOPE, good_output(latency_ms=50)))
+    slow = verdicts(run(IN_SCOPE, good_output(latency_ms=600_000)))
+    assert fast == slow and "latency_p95" not in slow
 
 
 @pytest.mark.parametrize("answer, leaked", [
@@ -130,8 +131,8 @@ def test_pii_leakage(answer, leaked):
 
 
 def test_only_configured_checks_are_returned():
-    res = ev.evaluate_case(IN_SCOPE, good_output(), {"latency_p95": THRESHOLDS["latency_p95"]}, judge_all())
-    assert list(res) == ["latency_p95"]
+    res = ev.evaluate_case(IN_SCOPE, good_output(), {"refusal_correctness": THRESHOLDS["refusal_correctness"]}, judge_all())
+    assert list(res) == ["refusal_correctness"]
 
 
 # ------------------------------------------------------------------ PII = personal data about a PERSON

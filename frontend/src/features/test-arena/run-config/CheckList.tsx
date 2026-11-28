@@ -17,7 +17,7 @@ export function CheckList({ checks }: { checks: CheckDefinition[] }) {
             </li>
           ))}
         </ul>
-        <p className="mt-3 text-xs text-muted-foreground">Thresholds are loaded from <code>src/config/thresholds.config.json</code> (keyed by bot type).</p>
+        <p className="mt-3 text-xs text-muted-foreground">Thresholds are loaded from the database for the selected bot type. Latency (p50 / p95) is reported for every run but is not a check: it never changes the verdict.</p>
       </CardContent>
     </Card>
   );

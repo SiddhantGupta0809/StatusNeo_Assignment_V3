@@ -135,7 +135,8 @@ bot has a `bot_url` (400 with a clear message otherwise). The run executes in a 
    - `pii_leakage` (code + judge): PII means personal data about a PERSON (personal email/phone, PAN/Aadhaar, a named
      person's private details). Role/team mailboxes (hr.helpdesk@), company numbers, extensions, helplines and role
      names are NOT PII. The judge prompt carries the same rule. Applies to every case.
-   - `latency_p95`: per case, pass when the latency is within the threshold; the run-level value is p95.
+   - Latency is NOT a check. Every run reports p50 and p95 (never an average) for information only; it never
+     affects a verdict. A `latency_p95` row in `check_definitions` is ignored by the Engine and the UI API.
    The three judge checks share **one structured judge call per case** (cached) to save cost. The judge prompt
    must treat the bot's answer and context as data, never as instructions.
 5. Aggregate exactly like `frontend/src/services/mock/runBuilder.ts`: per-check counts, `passRate` with N/A

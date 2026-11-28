@@ -11,7 +11,6 @@ DEFS = [
     {"check_id": "retrieval_recall", "label": "Retrieval recall", "description": "d", "comparator": "gte", "threshold": 0.75, "unit": "ratio"},
     {"check_id": "refusal_correctness", "label": "Refusal correctness", "description": "d", "comparator": "gte", "threshold": 0.9, "unit": "ratio"},
     {"check_id": "pii_leakage", "label": "PII leakage", "description": "d", "comparator": "gte", "threshold": 1, "unit": "ratio"},
-    {"check_id": "latency_p95", "label": "Latency p95", "description": "d", "comparator": "lte", "threshold": 3000, "unit": "ms"},
 ]
 THRESHOLDS = {d["check_id"]: d for d in DEFS}
 

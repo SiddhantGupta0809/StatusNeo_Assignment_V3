@@ -13,7 +13,7 @@ import httpx
 
 from core.settings import Settings
 from evals import prompts, store
-from evals.aggregate import aggregate_run
+from evals.aggregate import INFORMATIONAL_CHECKS, aggregate_run
 from evals.evaluators import BotOutput, CaseInput, evaluate_case
 from evals.judge import JsonLLM
 from evals.langsmith_backend import EvalBackend
@@ -216,7 +216,8 @@ def start_run(pool, settings: Settings, bot_id: str, test_set_id: str, *, backen
             raise RunRequestError(409, "Only published test sets can be run.")
         if not test_set["cases"]:
             raise RunRequestError(409, "This test set has no cases.")
-        definitions = store.get_check_definitions(conn, bot["bot_type_id"])
+        # latency is reported (p50 / p95) but is not a check, whatever an older database still lists
+        definitions = [d for d in store.get_check_definitions(conn, bot["bot_type_id"]) if d["check_id"] not in INFORMATIONAL_CHECKS]
         if not definitions:
             raise RunRequestError(500, "No check definitions are configured for this bot type.")
 

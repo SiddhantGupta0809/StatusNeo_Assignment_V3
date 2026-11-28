@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import math
 
+# Reported for every run (p50 / p95) but NEVER part of a pass/fail verdict.
+INFORMATIONAL_CHECKS = frozenset({"latency_p95"})
+
 
 def percentile(values: list[float], p: float) -> int:
     """Nearest-rank percentile; 0 for an empty list."""
@@ -43,11 +46,11 @@ def aggregate_run(definitions: list[dict], case_results: list[dict]) -> dict:
     """`definitions`: check_definitions rows (check_id, label, comparator, threshold, unit) in order.
     `case_results`: [{latencyMs, checks: [{checkId, verdict, ...}]}]. Returns the run-level fields."""
     latencies = [c["latencyMs"] for c in case_results]
-    latency = {"p50": percentile(latencies, 50), "p95": percentile(latencies, 95)}
+    latency = {"p50": percentile(latencies, 50), "p95": percentile(latencies, 95)}  # information only: no average, no verdict
     checks = []
-    for d in definitions:
+    for d in (d for d in definitions if d["check_id"] not in INFORMATIONAL_CHECKS):
         counts = count_verdicts([next(x["verdict"] for x in c["checks"] if x["checkId"] == d["check_id"]) for c in case_results])
-        actual = latency["p95"] if d["check_id"] == "latency_p95" and case_results else pass_rate(counts)
+        actual = pass_rate(counts)
         checks.append(build_check_result(d, actual, counts))
     totals = {k: sum(c["counts"][k] for c in checks) for k in ("pass", "fail", "error", "notApplicable")}
     failed = any(c["status"] in ("fail", "error") for c in checks)

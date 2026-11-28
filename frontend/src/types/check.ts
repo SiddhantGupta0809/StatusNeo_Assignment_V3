@@ -19,7 +19,7 @@ export interface BotTypeThresholds {
   checks: CheckDefinition[];
 }
 
-/** Shape of thresholds.config.json: keyed by bot type. */
+/** Thresholds keyed by bot type. */
 export type ThresholdsConfig = Record<BotType, BotTypeThresholds>;
 
 export interface VerdictCounts {

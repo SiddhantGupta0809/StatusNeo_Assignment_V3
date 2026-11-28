@@ -1,6 +1,6 @@
 type XLSXModule = typeof import('xlsx');
 import type { Run } from '@/types';
-import { formatScore, formatThreshold, formatMs } from './format';
+import { formatScore, formatThreshold, formatLatency } from './format';
 import { totalFailures } from './verdict';
 import { BOT_TYPE_META } from '@/config/botTypes';
 
@@ -49,8 +49,7 @@ export function buildRunWorkbook(XLSX: XLSXModule, run: Run) {
     ['Judge model', run.judgeModel ?? 'n/a'],
     ['LangSmith experiment', run.langsmithExperimentUrl ?? 'n/a'],
     ['Started', run.startedAt],
-    ['Latency p50', formatMs(run.latency.p50)],
-    ['Latency p95', formatMs(run.latency.p95)],
+    ['Latency p50 / p95 (information only, not part of the verdict)', formatLatency(run.latency)],
     ['Check verdicts: PASS', run.totals.pass],
     ['Check verdicts: FAIL (incl. ERROR)', totalFailures(run.totals)],
     ['  of which ERROR', run.totals.error],

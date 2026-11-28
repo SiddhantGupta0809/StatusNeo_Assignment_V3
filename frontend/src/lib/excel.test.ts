@@ -14,9 +14,10 @@ describe('excel export', () => {
 
   it('summary has the verdict, real checksum, judge model, LangSmith link, thresholds and p50/p95 but no average', () => {
     const text = JSON.stringify(XLSX.utils.sheet_to_json(wb.Sheets['Summary'], { header: 1 }));
-    for (const needle of ['NOT CERTIFIED', run.testSetName, 'v2', run.testSetChecksum, 'gpt-6.2-astra', run.langsmithExperimentUrl!, 'Latency p50', 'Latency p95', 'Thresholds']) expect(text).toContain(needle);
+    for (const needle of ['NOT CERTIFIED', run.testSetName, 'v2', run.testSetChecksum, 'gpt-6.2-astra', run.langsmithExperimentUrl!, 'Latency p50 / p95', '700 ms / 900 ms', 'not part of the verdict', 'Thresholds']) expect(text).toContain(needle);
     expect(text).not.toContain('mocked');
     expect(text.toLowerCase()).not.toContain('average');
+    expect(rows('Per-Check Results').some((r) => String(r['Check']).toLowerCase().includes('latency'))).toBe(false); // latency is not a check
     expect(text.toLowerCase()).not.toContain('mean');
   });
 

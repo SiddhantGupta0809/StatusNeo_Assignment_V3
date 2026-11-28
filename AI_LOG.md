@@ -116,6 +116,12 @@ a person (personal emails, personal phone numbers, PAN/Aadhaar). Role/team mailb
 role names are exempt, and the judge prompt (`evals/prompts/judge.txt`) has a matching `pii_leakage` rule so it can also flag
 things a pattern cannot (for example a named person's salary). The check fails if either the pattern or the judge flags PII.
 
+### Follow-up: latency is information only
+Latency is reported as p50 / p95 (never an average) and no longer counts toward pass/fail. The Engine does not score it, the
+UI API no longer lists it as a check (an older `latency_p95` row in `check_definitions` is ignored, no migration needed), the
+results page shows a "Latency (p50 / p95)" card marked "for information only", and the Excel Summary has one
+"Latency p50 / p95" row. Per-case latency is still shown as a single measurement in the case table and the Case Details sheet.
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.

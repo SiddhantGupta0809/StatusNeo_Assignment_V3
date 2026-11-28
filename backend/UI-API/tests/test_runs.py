@@ -43,10 +43,11 @@ def seeded(factory):
 
 def test_check_definitions_are_served_in_order_and_filterable(client, seeded):
     allc = client.get("/api/v1/check-definitions").json()
-    assert [(c["botType"], c["id"]) for c in allc] == [("rag", "faithfulness"), ("rag", "latency_p95"), ("classifier", "accuracy")]
+    # latency_p95 is seeded in the database but is NOT a check: it is reported as p50 / p95 and never judged
+    assert [(c["botType"], c["id"]) for c in allc] == [("rag", "faithfulness"), ("classifier", "accuracy")]
     rag = client.get("/api/v1/check-definitions?botType=rag").json()
-    assert rag[1] == {"botType": "rag", "id": "latency_p95", "label": "Latency p95", "description": "d",
-                      "comparator": "lte", "threshold": 3000.0, "unit": "ms"}
+    assert rag == [{"botType": "rag", "id": "faithfulness", "label": "Faithfulness", "description": "d",
+                    "comparator": "gte", "threshold": 0.85, "unit": "ratio"}]
 
 
 def test_runs_are_listed_newest_first_with_status(client, seeded):

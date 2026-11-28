@@ -1,4 +1,4 @@
-from evals.aggregate import aggregate_run, count_verdicts, pass_rate, percentile
+from evals.aggregate import INFORMATIONAL_CHECKS, aggregate_run, count_verdicts, pass_rate, percentile
 from tests.evals_helpers import DEFS
 
 
@@ -25,9 +25,8 @@ def test_a_clean_run_is_certified_with_p50_p95_only():
     assert agg["outcome"] == "certified" and agg["exitCode"] == 0
     assert agg["latency"] == {"p50": 1200, "p95": 2100}
     assert "average" not in str(agg).lower() and "mean" not in str(agg).lower()
-    lat = next(c for c in agg["checks"] if c["checkId"] == "latency_p95")
-    assert lat["actual"] == 2100 and lat["unit"] == "ms" and lat["status"] == "pass"
-    assert agg["totals"] == {"pass": 24, "fail": 0, "error": 0, "notApplicable": 0}
+    assert "latency_p95" not in [c["checkId"] for c in agg["checks"]]  # reported, but not a check
+    assert agg["totals"] == {"pass": 21, "fail": 0, "error": 0, "notApplicable": 0}  # 7 checks x 3 cases
 
 
 def test_a_check_below_its_threshold_makes_the_run_not_certified():
@@ -54,7 +53,17 @@ def test_a_check_that_was_never_applicable_is_not_applicable_not_zero():
     assert agg["totals"]["notApplicable"] == 2
 
 
-def test_slow_p95_fails_the_latency_check():
-    agg = aggregate_run(DEFS, [case(1000), case(1000), case(5000)])
-    assert next(c for c in agg["checks"] if c["checkId"] == "latency_p95")["status"] == "fail"
-    assert agg["outcome"] == "not_certified"
+def test_latency_is_reported_but_never_decides_the_verdict():
+    slow = aggregate_run(DEFS, [case(9000), case(12000), case(30000)])
+    assert slow["latency"] == {"p50": 12000, "p95": 30000}  # still shown, as p50 / p95
+    assert slow["outcome"] == "certified" and slow["exitCode"] == 0  # however slow the bot was
+    assert slow["totals"]["fail"] == 0 and all(c["status"] == "pass" for c in slow["checks"])
+
+
+def test_a_latency_definition_from_an_older_database_is_ignored():
+    legacy = DEFS + [{"check_id": "latency_p95", "label": "Latency p95", "description": "d", "comparator": "lte", "threshold": 3000, "unit": "ms"}]
+    assert "latency_p95" in INFORMATIONAL_CHECKS
+    cases = [{"latencyMs": 9000, "checks": [{"checkId": d["check_id"], "verdict": "pass"} for d in DEFS]}]  # no latency verdict exists
+    agg = aggregate_run(legacy, cases)
+    assert [c["checkId"] for c in agg["checks"]] == [d["check_id"] for d in DEFS]
+    assert agg["outcome"] == "certified" and agg["latency"]["p95"] == 9000

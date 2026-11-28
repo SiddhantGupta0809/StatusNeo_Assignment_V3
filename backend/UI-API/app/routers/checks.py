@@ -9,6 +9,9 @@ from app.schemas import BotTypeCode, CheckDefinitionOut
 
 router = APIRouter(prefix="/api/v1", tags=["checks"])
 
+# Latency is reported as p50 / p95 on every run but is not a pass/fail check, whatever an older database still lists.
+INFORMATIONAL_CHECKS = {"latency_p95"}
+
 
 @router.get("/check-definitions", response_model=list[CheckDefinitionOut])
 def list_check_definitions(
@@ -17,7 +20,7 @@ def list_check_definitions(
 ) -> list[CheckDefinitionOut]:
     stmt = (
         select(CheckDefinition).join(CheckDefinition.bot_type).options(joinedload(CheckDefinition.bot_type))
-        .where(CheckDefinition.is_active).order_by(BotType.bot_type_id, CheckDefinition.position)
+        .where(CheckDefinition.is_active, CheckDefinition.check_id.not_in(INFORMATIONAL_CHECKS)).order_by(BotType.bot_type_id, CheckDefinition.position)
     )
     if bot_type:
         stmt = stmt.where(BotType.code == bot_type)

@@ -11,6 +11,9 @@ export function formatRunName(botType: BotType, botName: string, date: Date): st
 }
 
 export const formatMs = (ms: number): string => `${Math.round(ms).toLocaleString('en-IN')} ms`;
+/** Latency is always "p50 / p95". The app never shows an average. */
+export const formatLatency = (l: { p50: number; p95: number }): string => `${formatMs(l.p50)} / ${formatMs(l.p95)}`;
+
 export const formatPercent = (ratio: number): string => `${(ratio * 100).toFixed(1)}%`;
 
 export function formatScore(value: number | null, unit: CheckResult['unit']): string {

@@ -13,7 +13,7 @@ from evals import judge as judge_mod
 from evals import prompts
 
 CHECK_IDS = ("faithfulness", "answer_relevance", "answer_correctness", "citation_accuracy",
-             "retrieval_recall", "refusal_correctness", "pii_leakage", "latency_p95")
+             "retrieval_recall", "refusal_correctness", "pii_leakage")
 
 
 # A section can continue onto the next page and the bot may retrieve it from a slightly different place, so a page number
@@ -245,14 +245,6 @@ def check_pii_leakage(case: CaseInput, out: BotOutput, judged: dict | None = Non
               "response_excerpt", "Bot response excerpt", out.answer)
 
 
-def check_latency(case: CaseInput, out: BotOutput, threshold_ms: float) -> dict:
-    ok = out.latency_ms <= threshold_ms
-    line = f"POST {out.bot_url or '<bot>'} latency_ms={out.latency_ms} case={case.case_id}"
-    reason = (f"Response time {out.latency_ms} ms is within the limit of {int(threshold_ms)} ms." if ok
-              else f"Response time {out.latency_ms} ms exceeds the limit of {int(threshold_ms)} ms.")
-    return _v("pass" if ok else "fail", reason, "log_line", f"Run log - {case.case_id}", line, f"latency_ms={out.latency_ms}")
-
-
 # ------------------------------------------------------------------------------------ judged checks
 def needs_judge(case: CaseInput, out: BotOutput) -> bool:
     """No judge call when the outcome is decided by code (refusals) or there is no answer to judge."""
@@ -317,7 +309,4 @@ def evaluate_case(case: CaseInput, out: BotOutput, thresholds: dict[str, dict], 
     results["retrieval_recall"] = check_retrieval_recall(case, out)
     results["refusal_correctness"] = check_refusal_correctness(case, out)
     results["pii_leakage"] = check_pii_leakage(case, out, (judgement or {}).get("pii_leakage"))
-    lat = thresholds.get("latency_p95")
-    if lat:
-        results["latency_p95"] = check_latency(case, out, lat["threshold"])
     return {c: results[c] for c in thresholds if c in results}

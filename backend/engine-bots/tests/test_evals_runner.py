@@ -92,7 +92,9 @@ def test_a_full_run_is_scored_aggregated_and_saved(db):
     faith = next(c for c in agg["checks"] if c["checkId"] == "faithfulness")
     assert faith["counts"] == {"pass": 2, "fail": 0, "error": 1, "notApplicable": 1}
     assert faith["actual"] == round(2 / 3, 3)
-    assert agg["totals"]["error"] == 8  # every check of the failed case
+    assert agg["totals"]["error"] == 7  # every check of the failed case
+    assert agg["latency"]["p50"] >= 0 and set(agg["latency"]) == {"p50", "p95"}  # latency is reported, not judged
+    assert "latency_p95" not in [c["checkId"] for c in agg["checks"]]
 
     actual = results["q good"]["actual"]
     assert actual["botType"] == "rag" and actual["answer"] == "You get 12 days [1]."
@@ -201,3 +203,12 @@ def test_call_bot_turns_every_failure_into_an_error_value():
         def json(self):
             raise ValueError("not json")
     assert "ValueError" in runner.call_bot("https://bot.example/ask", "q", lambda u, json, timeout: BadJson(200)).error
+
+
+def test_start_run_ignores_a_latency_check_still_listed_in_an_older_database(db, monkeypatch):
+    legacy = DEFS + [{"check_id": "latency_p95", "label": "Latency p95", "description": "d", "comparator": "lte", "threshold": 1, "unit": "ms"}]
+    monkeypatch.setattr(store, "get_check_definitions", lambda conn, tid: legacy)
+    saved, _ = db
+    (_, _), backend = start(db)
+    assert "latency_p95" not in backend.calls[0]["evaluators"]
+    assert "latency_p95" not in [c["checkId"] for c in saved["finished"][0]["checks"]]
