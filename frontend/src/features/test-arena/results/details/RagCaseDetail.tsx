@@ -1,4 +1,5 @@
 import type { CitedSource, RagActual, RagTestCase } from '@/types';
+import { formatPages } from '@/lib/retrieval';
 import { HighlightedText } from '@/components/common/HighlightedText';
 import { Pair, Section } from './Pair';
 
@@ -21,6 +22,23 @@ export function RagCaseDetail({ testCase, actual, highlight }: { testCase: RagTe
       {testCase.expectedContext && (
         <Section title="Expected source passage">
           <p className="whitespace-pre-wrap rounded-md border bg-card p-3 text-xs">{testCase.expectedContext}</p>
+        </Section>
+      )}
+      {actual.retrieval && actual.retrieval.items.length > 0 && (
+        <Section title={`Retrieval ranking (top ${actual.retrieval.k} are scored; ${actual.retrieval.items.length} retrieved)`}>
+          <ol className="space-y-1 text-xs">
+            {actual.retrieval.items.map((it) => (
+              <li key={it.rank} className={`flex flex-wrap items-center gap-x-2 rounded-md border px-2 py-1.5 ${it.rank > actual.retrieval!.k ? 'bg-muted/50 text-muted-foreground' : 'bg-card'}`}>
+                <span className="font-mono font-semibold">#{it.rank}</span>
+                {it.relevant === true && <span className="rounded bg-green-100 px-1.5 text-[10px] font-semibold text-green-900">Relevant</span>}
+                {it.relevant === false && <span className="rounded bg-slate-100 px-1.5 text-[10px] font-semibold text-slate-700">Not relevant</span>}
+                {it.sentToModel && <span className="rounded bg-blue-100 px-1.5 text-[10px] font-semibold text-blue-900">Sent to the model</span>}
+                <span>{formatPages({ page: it.page, pageEnd: it.pageEnd })}</span>
+                <span>similarity {it.similarity === null ? '?' : it.similarity.toFixed(2)}</span>
+                {it.sectionPath && <span>{it.sectionPath}</span>}
+              </li>
+            ))}
+          </ol>
         </Section>
       )}
       <Section title="Context the bot sent to its language model">

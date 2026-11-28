@@ -48,6 +48,11 @@ select tablename, rowsecurity from pg_tables where schemaname = 'public' order b
 - Functions/stored procedures live in the migration that owns them (`set_bot_registry_updated_at`
   in `001`, the search functions in `000`).
 
+## 006_retrieval_metrics.sql (RAG retrieval metrics)
+
+Run after 003. Adds `context_precision` (0.60), `context_recall` (0.80) and `mrr` (0.70) to `check_definitions` for RAG bots (scored per question, reported as the mean).
+Idempotent. Verify: `select check_id, threshold from check_definitions c join bot_types t using (bot_type_id) where t.code = 'rag';` (11 rows; `latency_p95` is ignored).
+
 ## 005_conversation_checks.sql (conversational test runs)
 
 Run after 003. Adds the conversational checks `pii_leakage` (1.00) and `source_citation` (0.90) to `check_definitions`. Idempotent.

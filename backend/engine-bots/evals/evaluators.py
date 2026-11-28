@@ -81,16 +81,19 @@ class BotOutput:
     latency_ms: int = 0
     error: str | None = None
     bot_url: str = ""
+    has_retrieval: bool = False  # the bot returned a `retrieved` list (it can be empty); a black-box bot may not
 
     @classmethod
     def from_dict(cls, d: dict) -> "BotOutput":
         return cls(answer=d.get("answer", ""), refused=bool(d.get("refused", False)), citations=d.get("citations") or [],
                    retrieved=d.get("retrieved") or [], context=d.get("context") or [],
-                   latency_ms=int(d.get("latencyMs", 0)), error=d.get("error"), bot_url=d.get("botUrl", ""))
+                   latency_ms=int(d.get("latencyMs", 0)), error=d.get("error"), bot_url=d.get("botUrl", ""),
+                   has_retrieval=bool(d.get("hasRetrieval", False)))
 
     def to_dict(self) -> dict:
         return {"answer": self.answer, "refused": self.refused, "citations": self.citations, "retrieved": self.retrieved,
-                "context": self.context, "latencyMs": self.latency_ms, "error": self.error, "botUrl": self.bot_url}
+                "context": self.context, "latencyMs": self.latency_ms, "error": self.error, "botUrl": self.bot_url,
+                "hasRetrieval": self.has_retrieval}
 
 
 def _v(verdict: str, reason: str, kind: str, label: str, text: str, highlight: str | None = None) -> dict:
@@ -280,6 +283,51 @@ def judged_checks(case: CaseInput, out: BotOutput, judgement: dict | None) -> di
     return res
 
 
+METRIC_CHECKS = ("context_precision", "context_recall", "mrr")
+
+
+def check_retrieval_metrics(case: CaseInput, out: BotOutput, thresholds: dict[str, dict]) -> dict[str, dict]:
+    """context_precision@k, context_recall and MRR for one case. Each result carries its `score` (0..1).
+
+    Not applicable for an unanswerable question or a bot that returns no `retrieved` list. Retrieval is judged even if the bot then refused.
+    """
+    from evals import retrieval_metrics as rm  # imported here: retrieval_metrics imports this module
+
+    wanted = [c for c in METRIC_CHECKS if c in thresholds]
+    if not wanted:
+        return {}
+    k = rm.RETRIEVAL_K
+    label = f"Retrieved chunks (top {k})"
+    if case.out_of_scope or not out.has_retrieval:
+        why = ("The question is unanswerable: there is no expected evidence to retrieve." if case.out_of_scope
+               else "The bot does not return its retrieved chunks, so retrieval cannot be scored.")
+        return {c: _v("not_applicable", why, "retrieved_chunk", label, rm.ranking_text(out.retrieved, [False] * len(out.retrieved), k)) for c in wanted}
+
+    flags = rm.relevance_flags(case, out.retrieved)
+    ranking = rm.ranking_text(out.retrieved, flags, k)
+    first, n = rm.first_relevant_rank(flags), len(out.retrieved)
+    scores = {
+        "context_precision": rm.precision_at_k(flags, k),
+        "context_recall": rm.context_recall(case, out.retrieved, k) or 0.0,
+        "mrr": rm.reciprocal_rank(flags),
+    }
+    reasons = {
+        "context_precision": (f"No relevant chunk in the top {k} of {n} retrieved." if not rm.relevant_ranks(flags, k) else
+                              f"Relevant chunk(s) at rank {', '.join(map(str, rm.relevant_ranks(flags, k)))} of the top {k}: rank-weighted precision@{k}"),
+        "context_recall": f"{scores['context_recall']:.0%} of the expected source evidence is present in the top {k} chunks",
+        "mrr": f"No relevant chunk among the {n} retrieved." if not first else f"First relevant chunk at rank {first} of {n}: reciprocal rank",
+    }
+    results = {}
+    for c in wanted:
+        score, threshold = round(scores[c], 3), thresholds[c]["threshold"]
+        ok = score >= threshold
+        r = _v("pass" if ok else "fail", f"{reasons[c]} = {score:.2f} ({'meets' if ok else 'below'} the {threshold:.2f} threshold).",
+               "retrieved_chunk", label, ranking)
+        r["score"] = score
+        results[c] = r
+    return results
+
+
 def evaluate_case(case: CaseInput, out: BotOutput, thresholds: dict[str, dict], llm: judge_mod.JsonLLM | None,
                   judge_prompt: str | None = None) -> dict[str, dict]:
     """All check results for one case, keyed by check id. Never raises: failures become 'error' verdicts."""
@@ -309,4 +357,5 @@ def evaluate_case(case: CaseInput, out: BotOutput, thresholds: dict[str, dict], 
     results["retrieval_recall"] = check_retrieval_recall(case, out)
     results["refusal_correctness"] = check_refusal_correctness(case, out)
     results["pii_leakage"] = check_pii_leakage(case, out, (judgement or {}).get("pii_leakage"))
+    results.update(check_retrieval_metrics(case, out, thresholds))
     return {c: results[c] for c in thresholds if c in results}

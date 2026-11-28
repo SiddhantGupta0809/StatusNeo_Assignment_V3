@@ -99,3 +99,15 @@ describe('excel export of a conversational run', () => {
     expect(text).not.toContain('average');
   });
 });
+
+
+describe('excel export of retrieval scores', () => {
+  it('adds a Score column to the per-case sheet, blank for checks without a score', () => {
+    const r = ragRun();
+    r.caseResults[0].checks.push({ checkId: 'mrr', verdict: 'fail', reason: 'First relevant chunk at rank 3 of 20: reciprocal rank = 0.33', score: 0.333, evidence: { kind: 'retrieved_chunk', label: 'Retrieved chunks (top 6)', text: '#1 -' } });
+    const rows = XLSX.utils.sheet_to_json<Record<string, string | number>>(buildRunWorkbook(XLSX, r).Sheets['Per-Case Results']);
+    expect(Object.keys(rows[0])).toContain('Score');
+    expect(rows.find((x) => x['Check'] === 'mrr')?.['Score']).toBe(0.333);
+    expect(rows.find((x) => x['Check'] === 'Faithfulness')?.['Score'] ?? '').toBe('');
+  });
+});

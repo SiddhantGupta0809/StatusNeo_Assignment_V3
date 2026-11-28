@@ -180,6 +180,22 @@ without a passage fall back to the page rule (with the one-page tolerance). ERRO
 Runs left `running` by a restart are marked `failed` at startup. `/ask` with `"includeContext": true` also returns `retrieved`
 (candidate chunks) and `context` (the blocks the model saw).
 
+## RAG retrieval metrics (context precision@6, context recall@6, MRR)
+
+Scored by code (no LLM, no cost) for every answerable RAG test case, from the bot's ranked `retrieved` list (`evals/retrieval_metrics.py`; migration 006 seeds the thresholds):
+
+| Check | Per case | Threshold (run mean) |
+|---|---|---|
+| `context_precision` | rank-weighted precision@6: `sum(precision@i for each relevant rank i <= 6) / relevant chunks in the top 6` (0 if none). One relevant chunk at rank 1 = 1.00, at rank 3 = 0.33; relevance [no, yes, no, yes] = 0.50 | 0.60 |
+| `context_recall` | share of the expected source passage present in the top 6 chunks (graded 0..1); page coverage for hand-written cases | 0.80 |
+| `mrr` | 1 / rank of the first relevant chunk among ALL candidates (up to 20); 0 if none | 0.70 |
+
+A chunk is **relevant** when it holds at least half of the case's source passage (`expectedContext`) or lies mostly (60%) inside it; hand-written cases without a passage use the
+page range instead (looser: every chunk on the expected page counts). The run value is the **mean** of the per-case scores (not a pass rate); not-applicable cases (unanswerable
+questions, or a bot that returns no `retrieved` list) are left out, a failed bot call counts as 0, and a case passes when its score meets the threshold. Retrieval is scored even if
+the bot then refused. With one relevant passage per question plain precision@k can never exceed about 1/k, which is why the rank-weighted (Ragas-style) form is used. The ranking
+(relevant / sent-to-model per candidate) is stored in `run_case_results.actual.retrieval`, and shown in the case drawer. The older binary `retrieval_recall` is kept alongside.
+
 ## Conversational test runs
 
 `POST /evals/runs {botId, testSetId}` also accepts a published **conversational** set and a conversational bot (`CONV_<Bot>_<time>` run names).

@@ -1,0 +1,106 @@
+# ROLE
+You are a senior full-stack engineer (Python/FastAPI, PostgreSQL, React/TypeScript) with strong RAG-evaluation experience.
+You make small, modular, well-tested changes that match the existing code and touch existing files only where necessary.
+
+# CONTEXT
+Read the code before you start. Already done and working:
+- **RAG bot** `company_hr_policy` (`rag/company_hr_policy/`): `POST /rag/{slug}/ask {message, history[], includeContext?}` -> `{content, citations[{document,page,policyId,section,chunkId,score}],
+  latencyMs, refused, queryId}` and, only when `includeContext` is true, `retrieved[]` (the candidate chunks IN RANK ORDER: `{chunkId, page, pageEnd, similarity, sectionPath, text}`)
+  and `context[]` (the blocks sent to the model: `{n, chunkId, document, page, policyId, section, text}`). Hybrid search returns `candidate_k` = 20 candidates; `final_k` = 6 go to the model.
+- **Playground:** conversational bots call their real endpoint (`services/botChatService.ts`, citations with links). **RAG chat is still canned** (`services/mock/chat.ts`): it does not call the
+  bot and shows no retrieved chunks.
+- **RAG test runs** (`evals/runner.py`, `evals/evaluators.py`, `evals/aggregate.py`): per-case checks `faithfulness`, `answer_relevance`, `answer_correctness`, `citation_accuracy`,
+  `retrieval_recall` (binary: is the expected passage, or a page next to it, among the retrieved chunks), `refusal_correctness`, `pii_leakage`. A RAG test case has `question`, `expectedAnswer`,
+  `expectedSources[{document,page}]` (empty = unanswerable) and, for generated cases, `expectedContext` (the source passage). Text matching helpers `containment()` / `same_context()` exist.
+- **Audit rules (fixed):** ERROR counts as FAIL; NOT APPLICABLE is excluded from rates and is never shown as 0; latency is p50/p95 only and information only.
+
+**Goal of this task (two items):**
+1. **Playground:** RAG chat calls the real bot endpoint and shows the retrieved chunks (rank, similarity, page, section, text, and which ones were sent to the model).
+2. **Retrieval metrics in RAG test runs:** `context_precision` (precision@k), `context_recall` and `mrr`, scored per case and reported per run, with an auditable ranking.
+Out of scope: ingesting more documents, changing how many unanswerable questions are generated, conversational/classifier runs.
+
+# DECISIONS (defaults; the reviewer may edit them before development starts)
+D1. **Relevance of a retrieved chunk is decided by code, no LLM and no extra cost.**
+    - Case WITH `expectedContext` (generated cases): chunk C is relevant if `containment(expectedContext, C.text) >= 0.50` (C holds at least half of the passage)
+      OR `containment(C.text, expectedContext) >= 0.60` (C lies mostly inside the passage). Both use the existing 6-word-run containment; very short passages follow the existing rule.
+    - Case WITHOUT `expectedContext` (hand-written): C is relevant if its page range `[page, pageEnd]` contains an expected page (no tolerance here).
+D2. **k = 6** (the bot's `final_k`) for precision and recall; a constant `RETRIEVAL_K = 6` in the new module, quoted in every reason string. MRR looks at ALL retrieved candidates (up to 20).
+D3. **Definitions** (rank order = the order of `retrieved`):
+    - `context_precision` = rank-weighted precision@k (the Ragas "context precision@k"): `sum_{i=1..k}(precision@i * rel_i) / (number of relevant chunks in the top k)`; 0 when none is relevant.
+      Example: relevance [0,1,0,1] -> (1/2 + 2/4)/2 = 0.50. One relevant chunk at rank 1 -> 1.00; at rank 3 -> 0.33.
+    - `context_recall` = graded coverage: `containment(expectedContext, text of the top-k chunks joined)`. Without `expectedContext`: expected pages covered by the top-k page ranges / expected pages.
+    - `mrr` = reciprocal rank of the first relevant chunk among all candidates (1/rank), 0 if none.
+D4. **Run-level value = the MEAN of the per-case scores** (that is what these metrics are), over cases that are applicable; an ERROR case counts as score 0 (ERROR counts as FAIL). Per-case verdict:
+    PASS when the case's score >= the check's threshold, else FAIL; ERROR when the bot call failed; NOT APPLICABLE for unanswerable cases (`expectedSources` empty) and when the bot returns no `retrieved`
+    list (a black-box bot). The run-level check status compares the mean with the threshold; counts come from the per-case verdicts. Retrieval is judged even if the bot then refused (retrieval and generation are separate).
+D5. **Thresholds** (migration `006`, seeded like 003): `context_precision` gte 0.60, `context_recall` gte 0.80, `mrr` gte 0.70, unit `ratio` (shown as a percentage of 1.0; no new unit).
+D6. **Keep the existing binary `retrieval_recall`** (it also tolerates a neighbouring page, over 20 candidates). The new `context_recall` is the stricter graded version at k=6. The reviewer may drop the old one later.
+D7. The rank list is stored with every RAG case result for audit: `actual.retrieval = {k, items:[{rank, chunkId, page, pageEnd, similarity, sectionPath, relevant, sentToModel}]}`.
+
+# MINIMAL-CHANGE MAP
+New files wherever possible:
+- NEW `evals/retrieval_metrics.py` (pure functions: relevance flags, precision@k, recall, reciprocal rank, ranking text), NEW `database/migrations/006_retrieval_metrics.sql`,
+  NEW `frontend/src/features/playground/RetrievedChunksPanel.tsx`.
+Existing files you MAY touch, only for the reason given:
+- `evals/evaluators.py`: `evaluate_case` adds the three metric checks (with a `score`) when they are in the thresholds; `evals/aggregate.py`: a "mean of scores" mode for these three ids;
+  `evals/runner.py`: the LangSmith evaluator reports the metric's score (not 0/1) for them, and `build_actual` adds `retrieval`. Nothing in the conversational path changes.
+- `frontend/src/services/botChatService.ts` (optional `includeContext`, map `retrieved`/`context`/`refused`), `services/chatService.ts` (RAG delegates), `types/chat.ts`, `types/run.ts`
+  (`CaseCheckResult.score?`, `RagActual.retrieval?`), `features/playground/MessageBubble.tsx` (render the panel), `features/test-arena/results/details/RagCaseDetail.tsx` (ranking),
+  `lib/excel.ts` (a Score column), `services/mock/chat.ts` (delete the now-unused RAG/conversational canned replies and their data; keep the classifier mock).
+Do NOT change the RAG bot, its prompts or retrieval, the conversational runner, or the UI API (it is generic).
+
+# TASK
+## Part 1: Playground (frontend only)
+- `sendMessage` for a `rag` bot POSTs `{message, history, includeContext: true}` to `bot.endpointUrl` through the existing botChatService (same error messages, 60 s timeout, history limit).
+  The reply carries `content`, `citations` (document, page, policyId, section, score), `latencyMs`, `refused`, `retrieved[]`, `context[]`. Conversational bots keep working exactly as now
+  (no `includeContext`). Classifier unchanged.
+- Assistant messages from a RAG bot get a collapsible "Retrieved chunks (N)" panel: one row per candidate in rank order with rank, similarity (2 decimals), page(s), section path, a short snippet
+  (expandable to the full text), and a tag **Sent to the model** for the chunks whose id appears in `context`; a **Refused** tag when the bot declined; a note "No chunks were retrieved" when empty.
+  Chunk text is rendered as plain text. The panel is collapsed by default and keyboard accessible.
+- Remove dead code: the RAG/conversational canned replies in `services/mock/chat.ts`.
+## Part 2: Metrics (Engine + migration + frontend display)
+- `evals/retrieval_metrics.py`: `relevance_flags(case, retrieved) -> list[bool]` (D1), `precision_at_k` (D3), `context_recall` (D3), `reciprocal_rank` (D3), `ranking_text(...)` for evidence
+  (one line per candidate: rank, relevant mark, page range, similarity, section) and the stored `retrieval` structure (D7).
+- `evals/evaluators.py`: for each of the three ids present in `thresholds` return `{verdict, reason, evidence, score}`; the reason states the score, k and the rank(s) of relevant chunks
+  ("First relevant chunk at rank 3 of 20: score 0.33 < 0.60"); the evidence is the ranking text (kind `retrieved_chunk`, label "Retrieved chunks (top 6)").
+  Bot error -> ERROR for all three; no `retrieved` field -> NOT APPLICABLE; unanswerable -> NOT APPLICABLE.
+- `evals/aggregate.py`: for `context_precision`, `context_recall`, `mrr` the run-level `actual` is the mean of the applicable per-case scores (D4); every other check keeps the pass-rate rule.
+  Add a clear module constant like `SCORE_CHECKS`. Existing outputs for existing checks must not change.
+- `evals/runner.py`: the LangSmith evaluator returns the metric's own score for these checks; `build_actual` adds `retrieval` (D7).
+- Migration `006_retrieval_metrics.sql` (idempotent): the three `check_definitions` rows for `rag` (positions after the existing ones), `on conflict do nothing`, verify queries as comments.
+- Frontend: types; the case drawer's RAG detail gains a "Retrieval ranking (top 6, then the rest)" list built from `actual.retrieval` (relevant chunks marked, sent-to-model marked, similarity, page, section)
+  and shows the focused metric's score; the Excel "Per-Case Results" sheet gets a `Score` column (blank for checks without one). Runs created before this change simply lack `retrieval`/`score`: show nothing for them.
+## Part 3: Tests
+- Engine (pytest, no network/keys): golden examples for each metric (relevance [0,1,0,1] -> 0.50; rank-1 hit -> 1.00; hit only at rank 8 -> precision 0, recall 0, mrr 0.125; no hit -> 0/0/0);
+  the relevance rule with and without `expectedContext` (a chunk that is mostly inside the passage, a neighbouring overlap chunk is NOT relevant, a passage split over two chunks, page fallback);
+  graded recall; N/A for unanswerable and for a bot with no `retrieved`; ERROR for a failed bot call; retrieval judged even when the bot refused; per-case verdict vs threshold;
+  aggregation (mean of scores, N/A excluded, ERROR counted as 0, other checks unchanged, `latency` still informational); the LangSmith evaluator score; `build_actual` stores `retrieval`;
+  the existing RAG runner/evaluator tests pass UNCHANGED apart from the added checks in their definitions.
+- Frontend (vitest): botChatService RAG path (`includeContext: true` sent, `retrieved`/`context`/`refused` mapped, conversational unchanged), `sendMessage` delegation (rag and conversational real, classifier mock),
+  the panel's pure helpers (sent-to-model detection, snippet cut), Excel Score column; `npm run build`.
+- Migration `006` twice on a scratch Postgres; one end-to-end flow on a scratch DB: ingest the handbook with stand-in embeddings, run a RAG test set through the real runner with a FAKE judge and an in-process
+  eval backend, read `/api/v1/runs/{id}`; a browser test of the Playground retrieved-chunks panel and of the results drawer. No real OpenAI/LangSmith call is needed or allowed.
+## Part 4: Docs
+`engine-bots/README.md` (the three metrics, definitions, k, relevance rule, thresholds, "retrieval is scored even when the bot refuses"), `database/README.md` (006), `frontend/EXPLAIN.txt`, `AI_LOG.md`.
+
+# SPECIAL INSTRUCTIONS
+1. Minimal change, modular, no dead code, no refactors of unrelated code. Pure functions for the maths. Components import only from `@/services`.
+2. No secrets in git. Parameterized SQL only. Chunk text from the bot is untrusted: render it as text only.
+3. Audit rules stay as stated. Be explicit in the README that with one relevant passage per question, precision@k is structurally limited and why the rank-weighted form is used.
+4. If anything here conflicts with the code, prefer the code's conventions and say so in the summary.
+
+# SCOPE BOUNDARY
+No new documents, no change to the share of unanswerable questions, no change to the bots, no authentication, no deployment, no new env variables.
+
+# EXPECTED OUTPUT
+1. The Playground change, `retrieval_metrics.py`, the small engine changes, migration 006, the frontend changes, tests, docs.
+2. Test results for all suites and the end-to-end result.
+3. A short summary: files created/changed (why), decisions and deviations, the manual steps left.
+
+# ============================================================
+# APPENDIX: MANUAL STEPS (for the human, not the agent)
+# ============================================================
+1. Supabase SQL Editor: run `006_retrieval_metrics.sql`; verify `select check_id, threshold from check_definitions c join bot_types t using (bot_type_id) where t.code = 'rag';`.
+2. Make sure the HR bot's `bot_url` is `https://<engine-url>/rag/company_hr_policy/ask`.
+3. Redeploy the Engine and the frontend (the UI API needs no change). Playground -> RAG -> ask a question -> open "Retrieved chunks".
+4. Run an existing RAG test set: the three new checks appear in the results. Older runs keep their old results.

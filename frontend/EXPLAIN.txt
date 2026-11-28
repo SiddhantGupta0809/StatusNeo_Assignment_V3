@@ -223,6 +223,9 @@ features/test-arena/results/ResultsPage.tsx           polls a running run, shows
 services/botChatService.ts    real POST to a bot's endpoint (message + last 20 turns). Used by sendMessage() for CONVERSATIONAL bots;
                             RAG chat is still canned. Plain error messages, 60 s timeout, citations = links with an Official / Third-party tag.
 features/test-arena/test-sets/GenerateConversationsModal.tsx  paste policy text (no file) -> LLM writes test conversations.
+lib/retrieval.ts            helpers for the retrieved-chunks panel (sent-to-model ids, page labels, snippets).
+features/playground/RetrievedChunksPanel.tsx  RAG answers show the chunks that were retrieved (rank, similarity, page, section, text) and which reached the model.
+services/chatService.ts     RAG and conversational bots now call their real endpoint (RAG with includeContext); only the classifier is still canned.
 lib/runCost.ts              countBotCalls: how many times a run calls the bot (one per turn) for the cost confirmation.
 features/test-arena/results/details/ConversationalCaseDetail.tsx  the conversation turn by turn: rubric vs reply, Answered/Refused, intent, sources, latency, failed turn.
 lib/format.ts               formatLatency: latency is always shown as "p50 / p95", information only (never a check, never an average).

@@ -92,10 +92,10 @@ export function buildRunWorkbook(XLSX: XLSXModule, run: Run) {
   ];
 
   const labelOf = (id: string) => run.checks.find((c) => c.checkId === id)?.label ?? id;
-  const perCase: (string | number)[][] = [['Case ID', 'Check', 'Verdict', 'Reason', 'Evidence pointer', 'Evidence text', 'Latency (ms)']];
+  const perCase: (string | number)[][] = [['Case ID', 'Check', 'Verdict', 'Score', 'Reason', 'Evidence pointer', 'Evidence text', 'Latency (ms)']];
   for (const cr of run.caseResults) {
     for (const ch of cr.checks) {
-      perCase.push([cr.caseId, labelOf(ch.checkId), VERDICT_TEXT[ch.verdict], ch.reason, ch.evidence.label, ch.evidence.text, cr.latencyMs]);
+      perCase.push([cr.caseId, labelOf(ch.checkId), VERDICT_TEXT[ch.verdict], ch.score ?? '', ch.reason, ch.evidence.label, ch.evidence.text, cr.latencyMs]);
     }
   }
 
@@ -109,7 +109,7 @@ export function buildRunWorkbook(XLSX: XLSXModule, run: Run) {
   };
   XLSX.utils.book_append_sheet(wb, sheet(summary, [44, 60]), 'Summary');
   XLSX.utils.book_append_sheet(wb, sheet(perCheck, [32, 14, 14, 16, 8, 8, 24, 16]), 'Per-Check Results');
-  XLSX.utils.book_append_sheet(wb, sheet(perCase, [14, 30, 24, 60, 40, 70, 14]), 'Per-Case Results');
+  XLSX.utils.book_append_sheet(wb, sheet(perCase, [14, 30, 24, 8, 60, 40, 70, 14]), 'Per-Case Results');
   XLSX.utils.book_append_sheet(wb, sheet(details, [38, 10, 50, 50, 30, 60, 30, 10, 12, ...run.checks.flatMap(() => [14, 50]), 80]), 'Case Details');
   return wb;
 }

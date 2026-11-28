@@ -157,6 +157,15 @@ Prompt `Prompts/8_Conversational_Test_Runs.txt` (reviewed; defaults accepted). "
   (generate -> review -> publish -> confirm -> run -> results -> turn-by-turn drawer -> Excel) with a stand-in OpenAI, judge and LangSmith. The stored run matched
   the confirmation (8 bot calls for 8 turns). No real OpenAI, LangSmith or web-search call was made for this task.
 
+## 8. RAG Playground + retrieval metrics
+Prompt `Prompts/9_RAG_Playground_And_Retrieval_Metrics.txt` (reviewed: thresholds 0.60 / 0.80 / 0.70, k = 6, rank-weighted precision, keep the old `retrieval_recall`, MRR as a percentage).
+- **Playground:** RAG chat now calls the real `/ask` endpoint with `includeContext`; each answer has a collapsible "Retrieved chunks (N)" panel (rank, similarity, pages, section, expandable
+  text, "Sent to the model" tag, "Refused" tag). The canned RAG/conversational replies were deleted; only the classifier is still canned.
+- **Metrics (`evals/retrieval_metrics.py`, migration 006):** context precision@6 (rank-weighted), graded context recall@6, MRR over all candidates; scored by code, no extra cost; run value = mean of
+  per-case scores (N/A left out, ERROR = 0); retrieval scored even if the bot refused; the ranking is stored with each case (`actual.retrieval`) and shown in the case drawer; Excel gets a Score column.
+- **Verified:** engine 282, UI-API 41, frontend 58 tests; migration 006 twice on a scratch Postgres; the real handbook ingested with stand-in embeddings, a RAG test set built from real stored chunks run
+  through the real runner (stored scores matched hand calculation: 1.00, 0.50, N/A, 0.75 page-rule), and the browser flow for the Playground panel and the results drawer. No real OpenAI/LangSmith call.
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.

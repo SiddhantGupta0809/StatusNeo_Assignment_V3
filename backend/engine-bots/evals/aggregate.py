@@ -9,6 +9,8 @@ import math
 
 # Reported for every run (p50 / p95) but NEVER part of a pass/fail verdict.
 INFORMATIONAL_CHECKS = frozenset({"latency_p95"})
+# Retrieval metrics: the run-level value is the MEAN of the per-case scores (not a pass rate). N/A cases are left out; an ERROR case counts as 0.
+SCORE_CHECKS = frozenset({"context_precision", "context_recall", "mrr"})
 
 
 def percentile(values: list[float], p: float) -> int:
@@ -25,6 +27,21 @@ def count_verdicts(verdicts: list[str]) -> dict:
     for v in verdicts:
         c["pass" if v == "pass" else "fail" if v == "fail" else "error" if v == "error" else "notApplicable"] += 1
     return c
+
+
+def mean_score(case_checks: list[dict]) -> float | None:
+    """Mean of the applicable per-case scores; None when no case was applicable. An ERROR case counts as 0."""
+    scores: list[float] = []
+    for x in case_checks:
+        if x["verdict"] == "not_applicable":
+            continue
+        if x["verdict"] == "error":
+            scores.append(0.0)
+        elif x.get("score") is not None:
+            scores.append(float(x["score"]))
+        else:
+            scores.append(1.0 if x["verdict"] == "pass" else 0.0)
+    return sum(scores) / len(scores) if scores else None
 
 
 def pass_rate(c: dict) -> float | None:
@@ -50,8 +67,9 @@ def aggregate_run(definitions: list[dict], case_results: list[dict], latencies: 
     latency = {"p50": percentile(latencies, 50), "p95": percentile(latencies, 95)}  # information only: no average, no verdict
     checks = []
     for d in (d for d in definitions if d["check_id"] not in INFORMATIONAL_CHECKS):
-        counts = count_verdicts([next(x["verdict"] for x in c["checks"] if x["checkId"] == d["check_id"]) for c in case_results])
-        actual = pass_rate(counts)
+        per_case = [next(x for x in c["checks"] if x["checkId"] == d["check_id"]) for c in case_results]
+        counts = count_verdicts([x["verdict"] for x in per_case])
+        actual = mean_score(per_case) if d["check_id"] in SCORE_CHECKS else pass_rate(counts)
         checks.append(build_check_result(d, actual, counts))
     totals = {k: sum(c["counts"][k] for c in checks) for k in ("pass", "fail", "error", "notApplicable")}
     failed = any(c["status"] in ("fail", "error") for c in checks)

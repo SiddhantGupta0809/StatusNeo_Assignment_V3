@@ -12,7 +12,7 @@ from typing import Callable
 import httpx
 
 from core.settings import Settings
-from evals import conversation_runner, prompts, store
+from evals import conversation_runner, prompts, retrieval_metrics, store
 from evals.aggregate import INFORMATIONAL_CHECKS, aggregate_run
 from evals.evaluators import BotOutput, CaseInput, evaluate_case
 from evals.judge import JsonLLM
@@ -69,6 +69,7 @@ def call_bot(url: str, question: str, post: Callable = httpx.post) -> BotOutput:
         out.citations = data.get("citations") or []
         out.retrieved = data.get("retrieved") or []
         out.context = data.get("context") or []
+        out.has_retrieval = isinstance(data.get("retrieved"), list)  # an empty list still means "retrieval ran"
     except Exception as exc:  # noqa: BLE001 - timeouts, DNS, bad JSON ...
         out.latency_ms = int((time.perf_counter() - started) * 1000)
         out.error = f"{type(exc).__name__}: {str(exc)[:150]}"
@@ -99,7 +100,7 @@ class Scorer:
             return self._results[case_id]
 
 
-def build_actual(out: BotOutput) -> dict:
+def build_actual(out: BotOutput, case: CaseInput | None = None) -> dict:
     """The frontend `RagActual` (plus a few optional extras)."""
     actual = {
         "botType": "rag", "answer": out.answer, "refused": out.refused,
@@ -110,6 +111,9 @@ def build_actual(out: BotOutput) -> dict:
     }
     if out.error:
         actual["error"] = out.error
+    if case is not None and out.has_retrieval:  # the ranking behind the retrieval metrics (relevance is unknown for unanswerable cases)
+        flags = None if case.out_of_scope else retrieval_metrics.relevance_flags(case, out.retrieved)
+        actual["retrieval"] = retrieval_metrics.retrieval_record(out.retrieved, flags, out.context)
     return actual
 
 
@@ -142,7 +146,8 @@ def execute_run(pool, *, run_id: uuid.UUID, bot: dict, test_set: dict, definitio
             if inputs["caseId"] not in scorer.outputs and outputs:
                 scorer.record(inputs["caseId"], BotOutput.from_dict(outputs))
             res = scorer.results(inputs["caseId"])[check_id]
-            score = {"pass": 1, "fail": 0, "error": 0}.get(res["verdict"])  # not applicable: no score
+            # retrieval metrics report their own 0..1 score; other checks 1 / 0; not applicable: no score
+            score = res.get("score") if res.get("score") is not None else {"pass": 1, "fail": 0, "error": 0}.get(res["verdict"])
             return {"key": check_id, "score": score, "comment": res["reason"]}
         evaluator.__name__ = check_id
         return evaluator
@@ -170,7 +175,7 @@ def execute_run(pool, *, run_id: uuid.UUID, bot: dict, test_set: dict, definitio
             res = scorer.results(c["id"])
             out = scorer.outputs.get(c["id"]) or BotOutput(error="The case was not executed.")
             case_results.append({
-                "caseId": c["id"], "testCase": c, "actual": build_actual(out), "latencyMs": out.latency_ms,
+                "caseId": c["id"], "testCase": c, "actual": build_actual(out, _case_input(c)), "latencyMs": out.latency_ms,
                 "checks": [{"checkId": d["check_id"], **res[d["check_id"]]} for d in definitions],
             })
         agg = aggregate_run(definitions, case_results)

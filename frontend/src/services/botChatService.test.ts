@@ -91,14 +91,45 @@ describe('sendMessage', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it('still answers RAG bots from the canned replies and never calls the network', async () => {
-    vi.useFakeTimers();
-    use({ content: 'should not be used' });
-    const pending = sendMessage(bot({ type: 'rag', endpointUrl: 'https://x.test/ask' }), 'How many days of sick leave do I get?', []);
-    await vi.runAllTimersAsync();
-    const out = await pending;
-    expect(out.content).not.toBe('should not be used');
-    expect(fetchMock).not.toHaveBeenCalled();
+  it('calls the real endpoint for RAG bots and asks for the retrieved chunks', async () => {
+    use({
+      content: 'You get 10 days [1].', refused: false, latencyMs: 900,
+      citations: [{ document: 'Handbook.pdf', page: 14, policyId: 'POL-HR-003', chunkId: 1, score: 0.82 }],
+      retrieved: [{ chunkId: 1, page: 14, pageEnd: 15, similarity: 0.82, sectionPath: 'Leave > Details', text: 'Sick leave is 10 days.' }, { chunkId: 2, page: null, similarity: 0.5, text: 'Other' }],
+      context: [{ n: 1, chunkId: 1, document: 'Handbook.pdf', page: 14, section: 'Leave', text: 'Sick leave is 10 days.' }],
+    });
+    const out = await sendMessage(bot({ type: 'rag', endpointUrl: 'https://engine.test/rag/company_hr_policy/ask' }), 'How many sick days?', []);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://engine.test/rag/company_hr_policy/ask');
+    expect(sent()).toEqual({ message: 'How many sick days?', history: [], includeContext: true });
+    expect(out.refused).toBe(false);
+    expect(out.retrieved).toEqual([
+      { chunkId: 1, page: 14, pageEnd: 15, similarity: 0.82, sectionPath: 'Leave > Details', text: 'Sick leave is 10 days.' },
+      { chunkId: 2, page: null, pageEnd: null, similarity: 0.5, sectionPath: null, text: 'Other' },
+    ]);
+    expect(out.context).toEqual([{ n: 1, chunkId: 1, document: 'Handbook.pdf', page: 14, section: 'Leave', text: 'Sick leave is 10 days.' }]);
+    expect(out.citations?.[0]).toMatchObject({ document: 'Handbook.pdf', page: 14 });
+  });
+
+  it('keeps an empty retrieved list (retrieval ran, found nothing) different from no list at all', async () => {
+    use({ content: 'I could not find this.', refused: true, retrieved: [], context: [] });
+    const out = await sendMessage(bot({ type: 'rag' }), 'q', []);
+    expect(out.retrieved).toEqual([]);
+    expect(out.refused).toBe(true);
+    use({ content: 'ok' });
+    expect((await sendMessage(bot({ type: 'rag' }), 'q', [])).retrieved).toBeUndefined();
+  });
+
+  it('does not ask conversational bots for chunks', async () => {
+    use({ content: 'Hi', retrieved: [{ chunkId: 1, similarity: 0.1, text: 'x' }] });
+    const out = await sendMessage(bot(), 'hello', []);
+    expect(sent()).toEqual({ message: 'hello', history: [] });
+    expect(out.retrieved).toBeUndefined();
+  });
+
+  it('turns a RAG endpoint failure into the same plain messages', async () => {
+    use({ detail: 'The embedding service is unavailable.' }, 502);
+    await expect(sendMessage(bot({ type: 'rag' }), 'q', [])).rejects.toThrow('The embedding service is unavailable.');
+    await expect(sendMessage(bot({ type: 'rag', endpointUrl: null }), 'q', [])).rejects.toThrow(/no endpoint URL/);
   });
 
   it('refuses to chat with a classifier', async () => {

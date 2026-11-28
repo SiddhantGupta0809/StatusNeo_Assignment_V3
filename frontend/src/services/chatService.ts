@@ -1,18 +1,16 @@
 import type { Bot, ChatMessage, ChatReply, ClassifierInput, ClassifierPrediction } from '@/types';
 import { delay } from './delay';
 import { callChatEndpoint } from './botChatService';
-import { mockChatReply, mockClassify } from './mock/chat';
+import { mockClassify } from './mock/chat';
 
 // NOTE: these still return canned replies. They take the whole `Bot` (not just an id) because bots now
 // come from the API, and the real implementation will POST to `bot.endpointUrl` (which can be null).
 
-/** POST {bot.endpointUrl} { message, history } -> ChatReply. Conversational bots: real call. RAG bots: still canned replies. */
+/** POST {bot.endpointUrl} { message, history } -> ChatReply (RAG and conversational bots). */
 export async function sendMessage(bot: Bot, message: string, history: ChatMessage[] = []): Promise<ChatReply> {
   if (bot.type === 'classifier') throw new Error('Classifier bots do not support chat. Use classifyDocument().');
-  // Conversational bots call their real endpoint. RAG chat is still mocked.
-  if (bot.type === 'conversational') return callChatEndpoint(bot, message, history);
-  await delay(500);
-  return mockChatReply(bot, message, history);
+  // RAG and conversational bots call their real endpoint. RAG also asks for the retrieved chunks to show in the Playground.
+  return callChatEndpoint(bot, message, history, bot.type === 'rag');
 }
 
 /** POST {bot.endpointUrl} { text | file } -> ClassifierPrediction (Classifier bots) */

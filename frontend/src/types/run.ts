@@ -16,6 +16,8 @@ export interface CaseCheckResult {
   verdict: Verdict;
   reason: string;
   evidence: Evidence;
+  /** Retrieval metrics only: the case's score from 0 to 1. */
+  score?: number | null;
 }
 
 /** A citation returned by the bot. Document and page always exist; the rest is extra detail when the bot gives it. */
@@ -23,6 +25,14 @@ export interface CitedSource extends SourceRef {
   policyId?: string | null;
   section?: string | null;
   score?: number | null;
+}
+
+export interface RetrievalRecord {
+  /** How many chunks precision and recall look at. */
+  k: number;
+  items: { rank: number; chunkId: number | null; page: number | null; pageEnd: number | null; similarity: number | null; sectionPath: string | null;
+    /** `null` for unanswerable questions: there is no expected evidence to compare with. */
+    relevant: boolean | null; sentToModel: boolean }[];
 }
 
 export interface RagActual {
@@ -33,6 +43,8 @@ export interface RagActual {
   retrievedChunks: { document: string; page: number; text: string }[];
   /** True when the bot said it could not find the answer. */
   refused?: boolean;
+  /** The ranking behind the retrieval metrics (absent for runs made before they existed, and for bots that return no chunks). */
+  retrieval?: RetrievalRecord;
   /** Set when the bot could not be called at all (every check is then an ERROR). */
   error?: string;
 }
