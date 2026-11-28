@@ -16,6 +16,8 @@ export interface TestSetSummary {
   caseCount: number;
   reviewedCount: number;
   updatedAt: string;
+  /** File name a generated set came from. */
+  sourceDocument?: string | null;
 }
 
 export interface TestSet extends TestSetSummary {

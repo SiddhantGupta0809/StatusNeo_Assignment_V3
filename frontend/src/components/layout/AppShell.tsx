@@ -30,7 +30,7 @@ export function AppShell() {
       <aside className="hidden w-60 shrink-0 bg-sidebar text-white md:block">
         <div className="flex items-center gap-2 px-5 py-5"><ShieldCheck className="h-6 w-6 text-teal-300" aria-hidden /><span className="font-bold">AI Audit App</span></div>
         {nav}
-        <p className="px-5 pt-6 text-xs text-slate-300">Frontend prototype. All data is mocked.</p>
+        <p className="px-5 pt-6 text-xs text-slate-300">Playground chat replies are still mocked.</p>
       </aside>
       <header className="flex items-center justify-between bg-sidebar px-4 py-3 text-white md:hidden">
         <span className="flex items-center gap-2 font-bold"><BarChart3 className="h-5 w-5 text-teal-300" aria-hidden />AI Audit App</span>

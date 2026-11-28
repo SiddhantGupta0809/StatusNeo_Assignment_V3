@@ -1,12 +1,10 @@
-import thresholds from '@/config/thresholds.config.json';
-import type { BotType, CheckDefinition, ThresholdsConfig } from '@/types';
-import { delay, clone } from './delay';
+import type { BotType, CheckDefinition } from '@/types';
+import { apiGet } from './http';
 
-/**
- * GET /thresholds/{botType} -> CheckDefinition[]
- * Mock source: src/config/thresholds.config.json (keyed by bot type).
- */
+interface CheckDefinitionDto extends CheckDefinition { botType: BotType }
+
+/** GET /api/v1/check-definitions?botType= -> CheckDefinition[]. The thresholds live in the database. */
 export async function getThresholds(botType: BotType): Promise<CheckDefinition[]> {
-  await delay(200);
-  return clone((thresholds as ThresholdsConfig)[botType].checks);
+  const rows = await apiGet<CheckDefinitionDto[]>('/api/v1/check-definitions', { botType });
+  return rows.map(({ botType: _botType, ...def }) => def);
 }

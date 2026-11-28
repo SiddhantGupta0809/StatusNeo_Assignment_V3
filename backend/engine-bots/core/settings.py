@@ -18,6 +18,17 @@ class Settings(BaseSettings):
     supabase_url: str | None = Field(default=None, alias="SUPABASE_URL")
     supabase_service_role_key: str | None = Field(default=None, alias="SUPABASE_SERVICE_ROLE_KEY")
 
+    # Evals (Test Arena): LangSmith is used for evaluation only (tracing stays off)
+    langsmith_api_key: str | None = Field(default=None, alias="LANGSMITH_API_KEY")
+    langsmith_endpoint: str | None = Field(default=None, alias="LANGSMITH_ENDPOINT")  # EU: https://eu.api.smith.langchain.com
+    langsmith_project: str = Field(default="ai-audit-evals", alias="LANGSMITH_PROJECT")
+    judge_model: str = Field(default="gpt-6.2-astra", alias="JUDGE_MODEL")
+    generator_model: str | None = Field(default=None, alias="GENERATOR_MODEL")  # default: the judge model
+
+    @property
+    def test_generator_model(self) -> str:
+        return self.generator_model or self.judge_model
+
     @property
     def origins(self) -> list[str]:
         return [o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip()]

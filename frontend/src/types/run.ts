@@ -18,11 +18,23 @@ export interface CaseCheckResult {
   evidence: Evidence;
 }
 
+/** A citation returned by the bot. Document and page always exist; the rest is extra detail when the bot gives it. */
+export interface CitedSource extends SourceRef {
+  policyId?: string | null;
+  section?: string | null;
+  score?: number | null;
+}
+
 export interface RagActual {
   botType: 'rag';
   answer: string;
-  citations: SourceRef[];
+  citations: CitedSource[];
+  /** The context blocks exactly as the bot sent them to its language model. */
   retrievedChunks: { document: string; page: number; text: string }[];
+  /** True when the bot said it could not find the answer. */
+  refused?: boolean;
+  /** Set when the bot could not be called at all (every check is then an ERROR). */
+  error?: string;
 }
 export interface ConversationalActual {
   botType: 'conversational';
@@ -66,6 +78,8 @@ export interface LatencySummary {
 }
 
 export type RunOutcome = 'certified' | 'not_certified';
+/** `queued`/`running` while the Engine works, then `completed` or `failed`. */
+export type RunStatus = 'queued' | 'running' | 'completed' | 'failed';
 
 export interface Run {
   id: string;
@@ -83,6 +97,14 @@ export interface Run {
   outcome: RunOutcome;
   /** CLI-equivalent exit code: 0 = certified, 1 = not certified. */
   exitCode: 0 | 1;
+  /** `outcome`, `checks`, `totals` and `caseResults` are only meaningful once `status === 'completed'`. */
+  status: RunStatus;
+  progress: RunProgress;
+  judgeModel: string | null;
+  /** Link to the LangSmith experiment that scored this run. */
+  langsmithExperimentUrl: string | null;
+  /** Why a `failed` run failed. */
+  error: string | null;
   checks: CheckResult[];
   latency: LatencySummary;
   totals: VerdictCounts;
@@ -97,7 +119,8 @@ export interface RunSummary {
   name: string;
   botType: BotType;
   botName: string;
-  outcome: RunOutcome;
+  outcome: RunOutcome | null;
+  status: RunStatus;
   startedAt: string;
 }
 

@@ -29,6 +29,8 @@ class ChatTurn(_Camel):
 class AskRequest(_Camel):
     message: str = Field(min_length=1, max_length=2000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=20)
+    # Used by the Test Arena: also return what was retrieved and the exact context the model saw.
+    include_context: bool = False
 
     @field_validator("message")
     @classmethod
@@ -47,12 +49,32 @@ class Citation(_Camel):
     score: float
 
 
+class RetrievedChunk(_Camel):
+    chunk_id: int
+    page: int | None = None
+    page_end: int | None = None
+    similarity: float
+    section_path: str | None = None
+
+
+class ContextBlockOut(_Camel):
+    n: int
+    document: str
+    page: int | None = None
+    policy_id: str | None = None
+    section: str | None = None
+    text: str
+
+
 class AskResponse(_Camel):
     content: str
     citations: list[Citation]
     latency_ms: int
     refused: bool
     query_id: str | None = None
+    # only when the request sets includeContext
+    retrieved: list[RetrievedChunk] | None = None
+    context: list[ContextBlockOut] | None = None
 
 
 def _bot(request: Request, kb_slug: str) -> BotConfig:
@@ -139,8 +161,21 @@ def ask(kb_slug: str, body: AskRequest, request: Request) -> AskResponse:
     latency = _ms(started)
     log_fields["total_ms"] = latency
     query_id = _log_query(pool, cfg, log_fields)
-    return AskResponse(content=answer, citations=citations, latency_ms=latency,
-                       refused=refused, query_id=query_id)
+    reply = AskResponse(content=answer, citations=citations, latency_ms=latency,
+                        refused=refused, query_id=query_id)
+    if body.include_context:
+        doc = cfg.document_file or cfg.document_title
+        reply.retrieved = [
+            RetrievedChunk(chunk_id=h.chunk_id, page=h.page_start, page_end=h.page_end,
+                           similarity=round(h.similarity, 4), section_path=h.section_path)
+            for h in found.candidates
+        ]
+        reply.context = [
+            ContextBlockOut(n=b.n, document=doc, page=b.page, policy_id=b.policy_id,
+                            section=b.section_path, text=b.text)
+            for b in found.blocks
+        ]
+    return reply
 
 
 def _log_query(pool, cfg: BotConfig, fields: dict) -> str | None:

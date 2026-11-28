@@ -33,6 +33,7 @@ class RetrievalResult:
     blocks: list[ContextBlock] = field(default_factory=list)
     candidate_chunk_ids: list[int] = field(default_factory=list)
     candidate_scores: list[float] = field(default_factory=list)
+    candidates: list[store.Hit] = field(default_factory=list)
 
 
 def ensure_kb_matches_config(kb: store.KnowledgeBase, cfg: BotConfig) -> None:
@@ -88,6 +89,7 @@ def retrieve(conn, kb: store.KnowledgeBase, cfg: BotConfig, query_text: str,
         best_similarity=max((h.similarity for h in hits), default=0.0),
         candidate_chunk_ids=[h.chunk_id for h in hits],
         candidate_scores=[h.similarity for h in hits],
+        candidates=hits,
     )
     # Refusal rule: nothing found, or even the best chunk is not similar enough -> do not let an
     # LLM guess.

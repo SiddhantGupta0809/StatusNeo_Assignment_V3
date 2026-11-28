@@ -12,13 +12,27 @@ from fastapi.responses import JSONResponse
 
 from app import db
 from app.config import get_settings
-from app.routers import rag
+from app.routers import evals, rag
 from core.bot_config import discover_bots
 from core.embeddings import NotConfiguredError, ProviderError
 from core.retrieval import ConfigMismatchError
+from evals import store as evals_store
 
 log = logging.getLogger("engine")
 RAG_ROOT = Path(__file__).resolve().parent.parent / "rag"
+
+
+def _fail_interrupted_runs(db_pool) -> None:
+    """Runs left 'running' by a restart can never finish: mark them failed (best effort)."""
+    if db_pool is None or not hasattr(db_pool, "connection"):
+        return
+    try:
+        with db_pool.connection() as conn:
+            n = evals_store.mark_stale_runs_failed(conn)
+        if n:
+            log.warning("Marked %d interrupted run(s) as failed", n)
+    except Exception:  # noqa: BLE001 - e.g. migration 003 not applied yet: do not block startup
+        log.warning("Could not check for interrupted runs", exc_info=False)
 
 
 def create_app(rag_root: Path | None = None, pool=None) -> FastAPI:
@@ -29,6 +43,7 @@ def create_app(rag_root: Path | None = None, pool=None) -> FastAPI:
     async def lifespan(app: FastAPI):
         app.state.bots = discover_bots(rag_root or RAG_ROOT)  # an invalid config fails the deploy
         app.state.pool = pool if pool is not None else db.build_pool(settings)
+        _fail_interrupted_runs(app.state.pool)
         log.info("Engine started with bots: %s", sorted(app.state.bots))
         yield
         if app.state.pool is not None and hasattr(app.state.pool, "close"):
@@ -56,6 +71,7 @@ def create_app(rag_root: Path | None = None, pool=None) -> FastAPI:
         return JSONResponse(body, status_code=200 if ok else 503)
 
     app.include_router(rag.router)
+    app.include_router(evals.router)
 
     # ----- clean JSON errors, never a stack trace
     @app.exception_handler(RequestValidationError)

@@ -114,3 +114,11 @@ Key shapes:
 - Checksums are fake 64-hex strings (`services/mock/fakeHash.ts`). Do not treat them as real SHA-256.
 - `xlsx` 0.18.5 is the last version on npm; SheetJS now publishes newer builds from its own CDN. Consider that when productionising.
 - Mock bots whose id is in `WEAK_BOT_IDS` (`services/mock/store.ts`) always produce NOT CERTIFIED runs, so both outcomes can be demoed.
+
+
+## Test Arena is real (RAG)
+
+Test sets, cases, runs and reports now come from the database through two backends:
+`VITE_API_BASE_URL` (UI API: data) and `VITE_ENGINE_BASE_URL` (Engine: starts runs, generates test cases from a PDF).
+Both are baked in at build time: set them on Vercel and redeploy. Only RAG bots can be run for now; the other bot types
+can have test sets and show "coming soon" for runs. The Playground chat replies are still mocked.

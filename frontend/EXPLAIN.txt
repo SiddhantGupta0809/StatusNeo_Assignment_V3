@@ -206,3 +206,21 @@ HOW TO CONNECT THE REAL BACKEND LATER
 3. Delete src/services/mock/ and delay.ts when no function uses them any more.
 4. Real checksums, verdict calculation and Excel data come from the backend; the UI only displays
    them (the audit rules in lib/verdict.ts still apply when rendering).
+
+
+------------------------------------------------------------------------------
+UPDATE: TEST ARENA AND REPORTS NOW USE THE BACKENDS (RAG ONLY)
+------------------------------------------------------------------------------
+services/http.ts            fetch wrapper for the UI API (apiGet/apiPost/apiPut/apiDelete) and the Engine
+                            (enginePost/enginePostForm). Clean error messages, 204 handling, multipart uploads.
+services/testSetService.ts  test sets and cases (UI API) + generateTestCases (Engine: upload a PDF, LLM writes cases).
+services/runService.ts      startRun (Engine) and getRun/getRuns (UI API). The Engine scores in the background.
+services/reportService.ts   reports = completed runs; getReportData feeds the Excel export.
+services/thresholdService.ts pass/fail thresholds from the database (check_definitions).
+features/test-arena/test-sets/GenerateCasesModal.tsx  PDF upload + number of cases for "Generate with AI".
+features/test-arena/results/ResultsPage.tsx           polls a running run, shows progress, failure, the verdict,
+                            the judge model and the LangSmith experiment link; the case drawer shows the full detail.
+lib/excel.ts                adds the "Case Details" sheet (input, expected, bot output, citations, every check, context).
+test/fixtures.ts            a completed RAG run used by the Excel tests.
+The old in-memory mock store, run builder and mock bot service were removed. services/mock/ now only holds the
+Playground chat replies.

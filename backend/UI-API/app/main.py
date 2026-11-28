@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.health import run_health_checks
-from app.routers import bots
+from app.routers import bots, checks, runs, test_sets
 
 log = logging.getLogger("ui-api")
 
@@ -32,6 +32,9 @@ def create_app() -> FastAPI:
         return JSONResponse(body, status_code=200 if healthy else 503)
 
     app.include_router(bots.router)
+    app.include_router(checks.router)
+    app.include_router(test_sets.router)
+    app.include_router(runs.router)
 
     # ---- clean JSON errors: never leak stack traces or connection strings ----
     @app.exception_handler(RequestValidationError)

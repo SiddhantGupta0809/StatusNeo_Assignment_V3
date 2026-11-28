@@ -26,5 +26,8 @@ export function formatThreshold(c: Pick<CheckResult, 'comparator' | 'threshold' 
 export const formatDateTime = (iso: string): string =>
   new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 
+/** Case ids are UUIDs: show the first 8 characters (the full id is in the tooltip). */
+export const shortId = (id: string): string => (id.length > 12 ? id.slice(0, 8) : id);
+
 /** First 12 chars of a hash, e.g. "9f2c4e7a1b3d…". */
-export const shortHash = (hash: string): string => `${hash.slice(0, 12)}…`;
+export const shortHash = (hash: string): string => (hash ? `${hash.slice(0, 12)}…` : '—'); // a draft has no checksum yet

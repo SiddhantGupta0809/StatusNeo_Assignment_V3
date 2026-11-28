@@ -1,0 +1,55 @@
+"""Per-case check results -> run-level checks, totals and verdict.
+
+Mirrors frontend/src/lib/verdict.ts and services/mock/runBuilder.ts exactly:
+ERROR counts as FAIL, NOT APPLICABLE is excluded from rates (never 0), only p50/p95 latency (no average).
+"""
+from __future__ import annotations
+
+import math
+
+
+def percentile(values: list[float], p: float) -> int:
+    """Nearest-rank percentile; 0 for an empty list."""
+    if not values:
+        return 0
+    s = sorted(values)
+    rank = max(1, math.ceil(p / 100 * len(s)))
+    return int(s[min(rank, len(s)) - 1])
+
+
+def count_verdicts(verdicts: list[str]) -> dict:
+    c = {"pass": 0, "fail": 0, "error": 0, "notApplicable": 0}
+    for v in verdicts:
+        c["pass" if v == "pass" else "fail" if v == "fail" else "error" if v == "error" else "notApplicable"] += 1
+    return c
+
+
+def pass_rate(c: dict) -> float | None:
+    denominator = c["pass"] + c["fail"] + c["error"]
+    return None if denominator == 0 else c["pass"] / denominator
+
+
+def meets(actual: float, comparator: str, threshold: float) -> bool:
+    return actual >= threshold if comparator == "gte" else actual <= threshold
+
+
+def build_check_result(d: dict, actual: float | None, counts: dict) -> dict:
+    status = "not_applicable" if actual is None else ("pass" if meets(actual, d["comparator"], d["threshold"]) else "fail")
+    return {"checkId": d["check_id"], "label": d["label"], "comparator": d["comparator"], "threshold": d["threshold"],
+            "unit": d["unit"], "actual": None if actual is None else round(actual * 1000) / 1000, "status": status, "counts": counts}
+
+
+def aggregate_run(definitions: list[dict], case_results: list[dict]) -> dict:
+    """`definitions`: check_definitions rows (check_id, label, comparator, threshold, unit) in order.
+    `case_results`: [{latencyMs, checks: [{checkId, verdict, ...}]}]. Returns the run-level fields."""
+    latencies = [c["latencyMs"] for c in case_results]
+    latency = {"p50": percentile(latencies, 50), "p95": percentile(latencies, 95)}
+    checks = []
+    for d in definitions:
+        counts = count_verdicts([next(x["verdict"] for x in c["checks"] if x["checkId"] == d["check_id"]) for c in case_results])
+        actual = latency["p95"] if d["check_id"] == "latency_p95" and case_results else pass_rate(counts)
+        checks.append(build_check_result(d, actual, counts))
+    totals = {k: sum(c["counts"][k] for c in checks) for k in ("pass", "fail", "error", "notApplicable")}
+    failed = any(c["status"] in ("fail", "error") for c in checks)
+    return {"checks": checks, "latency": latency, "totals": totals,
+            "outcome": "not_certified" if failed else "certified", "exitCode": 1 if failed else 0}

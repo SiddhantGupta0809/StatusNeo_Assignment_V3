@@ -7,7 +7,7 @@ import { Switch } from '@/components/ui/Switch';
 import { Table, TableWrap, Td, Th } from '@/components/ui/Table';
 import { EmptyState } from '@/components/common/States';
 import { VerdictBadge } from '@/components/common/VerdictBadge';
-import { formatMs } from '@/lib/format';
+import { formatMs, shortId } from '@/lib/format';
 
 export interface CaseFilters { failuresOnly: boolean; checkId: string }
 interface Props {
@@ -48,7 +48,7 @@ export function CaseResultsTable({ cases, checks, filters, onFiltersChange, onOp
             <tbody>
               {rows.map(({ c, ch }) => (
                 <tr key={`${c.caseId}-${ch.checkId}`} className={ch.verdict === 'fail' || ch.verdict === 'error' ? 'bg-red-50/40' : undefined}>
-                  <Td className="max-w-[16rem]"><span className="font-mono text-xs text-muted-foreground">{c.caseId}</span><br /><span className="line-clamp-2 text-xs">{caseHeadline(c)}</span></Td>
+                  <Td className="max-w-[16rem]"><span title={c.caseId} className="font-mono text-xs text-muted-foreground">{shortId(c.caseId)}</span><br /><span className="line-clamp-2 text-xs">{caseHeadline(c)}</span></Td>
                   <Td className="whitespace-nowrap font-medium">{labelOf(ch.checkId)}</Td>
                   <Td><VerdictBadge verdict={ch.verdict} explainError /></Td>
                   <Td className="min-w-[16rem] text-xs">{ch.reason}</Td>

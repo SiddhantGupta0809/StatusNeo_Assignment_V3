@@ -47,3 +47,8 @@ select tablename, rowsecurity from pg_tables where schemaname = 'public' order b
   `document_chunks`, `match_chunks` or `hybrid_search`.
 - Functions/stored procedures live in the migration that owns them (`set_bot_registry_updated_at`
   in `001`, the search functions in `000`).
+
+## 003_test_arena.sql (Test Arena)
+
+Run after 001 (and 002). Creates `check_definitions` (the pass/fail thresholds, seeded with 18 rows), `test_sets`,
+`test_cases`, `runs` and `run_case_results`; RLS on, no policies. Verify: `select count(*) from check_definitions;` -> 18.

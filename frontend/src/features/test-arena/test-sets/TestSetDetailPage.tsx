@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, GitBranch, Lock, Plus, Rocket } from 'lucide-react';
+import { ArrowLeft, GitBranch, Lock, Plus, Rocket, Sparkles } from 'lucide-react';
 import type { TestCase } from '@/types';
 import { BOT_TYPE_META } from '@/config/botTypes';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { BotTypeTag, TestSetStatusBadge } from '@/components/common/StatusBadges';
 import { ErrorState, LoadingState } from '@/components/common/States';
-import { addTestCase, createNewVersion, getTestSet, markCaseReviewed, publishTestSet, updateTestCase } from '@/services';
+import { addTestCase, createNewVersion, deleteTestCase, getTestSet, markCaseReviewed, publishTestSet, updateTestCase } from '@/services';
 import { shortHash } from '@/lib/format';
 import { useAsync } from '@/hooks/useAsync';
 import { CaseCard } from './CaseCard';
+import { GenerateCasesModal } from './GenerateCasesModal';
 import { newTestCase } from './newTestCase';
 
 /** 2a (detail). View/edit one test set's cases, review them, and publish or version it. */
@@ -20,6 +21,8 @@ export function TestSetDetailPage() {
   const ts = useAsync(() => getTestSet(testSetId), [testSetId]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [genOpen, setGenOpen] = useState(false);
+  const [notice, setNotice] = useState<string>();
 
   if (ts.loading && !ts.data) return <LoadingState label="Loading test set" />;
   if (ts.error || !ts.data) return <ErrorState message={ts.error ?? 'Test set not found'} onRetry={ts.reload} />;
@@ -47,6 +50,7 @@ export function TestSetDetailPage() {
             <BotTypeTag botType={set.botType} /><span>v{set.version}</span><TestSetStatusBadge status={set.status} />
             <code title={set.checksum} className="text-xs">{shortHash(set.checksum)}</code>
             <span className="text-muted-foreground">{set.reviewedCount}/{set.caseCount} reviewed</span>
+            {set.sourceDocument && <span className="text-muted-foreground">Source: {set.sourceDocument}</span>}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">Bot type is fixed: this set can only be run against {BOT_TYPE_META[set.botType].label} bots.</p>
         </div>
@@ -65,6 +69,7 @@ export function TestSetDetailPage() {
       </div>
 
       {locked && <p role="note" className="mb-4 flex items-center gap-2 rounded-md border border-purple-300 bg-purple-50 p-3 text-sm text-purple-950"><Lock className="h-4 w-4" aria-hidden />This test set is published and locked. It is read-only so results stay comparable. Use “Create new version” to make an editable draft.</p>}
+      {notice && <p role="status" className="mb-3 rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-950">{notice}</p>}
       {error && <p role="alert" className="mb-3 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900">{error}</p>}
 
       <ul className="space-y-2">
@@ -74,11 +79,21 @@ export function TestSetDetailPage() {
               testCase={c} readOnly={locked}
               onSave={async (next: TestCase) => { await act(() => updateTestCase(set.id, next)); }}
               onReview={async (id) => { await act(() => markCaseReviewed(set.id, id)); }}
+              onDelete={async (id) => { await act(() => deleteTestCase(set.id, id)); }}
             />
           </li>
         ))}
       </ul>
-      {!locked && <Button variant="outline" className="mt-3" onClick={addCase} disabled={busy}><Plus className="h-4 w-4" aria-hidden />Add case</Button>}
+      {!locked && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="outline" onClick={addCase} disabled={busy}><Plus className="h-4 w-4" aria-hidden />Add case</Button>
+          {set.botType === 'rag' && <Button variant="outline" onClick={() => setGenOpen(true)} disabled={busy}><Sparkles className="h-4 w-4" aria-hidden />Generate with AI</Button>}
+        </div>
+      )}
+      <GenerateCasesModal
+        open={genOpen} testSetId={set.id} onClose={() => setGenOpen(false)}
+        onDone={(r) => { setNotice(`Added ${r.added} unreviewed case${r.added === 1 ? '' : 's'} (${r.inScope} in scope, ${r.outOfScope} out of scope). Review each one before publishing.`); ts.reload(); }}
+      />
     </>
   );
 }

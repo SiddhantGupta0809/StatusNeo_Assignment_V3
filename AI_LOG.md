@@ -1,0 +1,123 @@
+# AI_LOG.md: AI Audit App build log
+
+A record of what was built with Claude Code (Sonnet 5.5), in the order it happened, driven by the prompt files in `Prompts/`.
+No secrets are recorded here. Keys and connection strings live only in local `.env` files and in Railway / Vercel variables.
+
+## Overview
+
+| # | Prompt | Result | Status |
+|---|---|---|---|
+| 1 | `1_rag_document_generator.txt` | `Company_Policy_Handbook_v1.0.pdf` (40 pages, 9 policies + 3 appendices) | Done, verified |
+| 2 | `2_FrontEndPrompt.txt` | React + TypeScript frontend in `frontend/` | Done, deployed on Vercel |
+| 3 | `3_DatabaseUI-API_Setup.txt` | Supabase schema + FastAPI UI API (`backend/UI-API`, `backend/database`) | Done, deployed (Supabase + Railway) |
+| 4 | `4_RAG_Engine_HR_Policy.txt` | RAG Engine (`backend/engine-bots`) + migration `002` | Done, deployed on Railway, working |
+| 5 | `5_TestArena_Evals_LangSmith.txt` | Real Test Arena: DB-backed test sets, LLM test-case generation from a PDF, LangSmith evals, detailed results + Excel report | Built and tested locally; not yet deployed |
+
+## 1. Policy handbook PDF
+- Generated with ReportLab: cover, document control, table of contents, 9 policies (each with an ID such as POL-HR-003, numbered clauses, Timelines, FAQ), Appendix A (timelines table), B (glossary), C (contacts), page headers/footers ("Page X of Y", "Internal – Confidential").
+- Change requested by the user: effective date set to **31 August 2026**.
+- Problems fixed along the way:
+  - a `ParagraphStyle` keyword clash;
+  - the PDF came out at 53 pages (limit 40), so fonts and margins were tightened until it was 40;
+  - the table of contents and bookmarks all pointed to page 1, so the build became a two-pass build with a header/footer callback.
+- Verified with a script that checks the TOC page numbers against the actual page headings.
+
+## 2. Frontend (`frontend/`)
+- Stack: React 18, TypeScript (strict), Vite 6, Tailwind 3, React Router 6, SheetJS `xlsx` (lazy-loaded), lucide-react, vitest.
+- Architecture: layered and modular. Components import only from `@/services`, mock data is isolated in `services/mock/`, test cases are a discriminated union, and audit rules live in `lib/verdict.ts` (ERROR counts as FAIL, N/A is excluded from rates, p50/p95 only).
+- Features: Playground, Test Arena (test sets, run configuration, results) and Reports.
+- `EXPLAIN.txt` documents what each file does.
+- Later changes for the UI API: `services/http.ts`, `botService.ts` (real API calls for the bot list), `BotSelector` with `source: 'api' | 'mock'`, `.env.example`, `vercel.json` (SPA rewrite).
+- Verification: 21 vitest tests pass, `npm run build` passes, plus Playwright checks of the main flows.
+
+## 3. Database + UI API
+**Supabase** (one project for relational and vector data):
+- `000_rag_schema.sql`: `documents`, `document_chunks` (`vector(1536)`), search functions, private Storage bucket.
+- `001_bot_registry.sql`: `bot_types`, `bots`, `updated_at` trigger, RLS enabled with no policies, seed bots.
+- Guidance given: use the **Session pooler** connection string, enable pgvector, keep RLS on.
+
+**UI API** (`backend/UI-API`, FastAPI + SQLAlchemy 2 + psycopg 3 + Pydantic v2):
+- `/health` (database and pgvector check), `/api/v1/bot-types`, `/api/v1/bots?type=`, `/api/v1/bots/{id}`.
+- camelCase JSON, CORS from `ALLOWED_ORIGINS`, clean JSON errors, a lazy engine so `/health` can report "not configured".
+- 17 pytest tests pass.
+
+**Deployment:** Supabase (done), Railway for the API (done, `/health` returns ok), Vercel for the frontend (deployed).
+
+**Still open:** the Vercel site shows "Cannot reach the API". The API and database are healthy (checked with curl), so this is CORS: the exact Vercel address must be in `ALLOWED_ORIGINS` on the UI-API Railway service.
+
+## 4. RAG Engine (`backend/engine-bots`)
+**Migration `002_rag_engine.sql`:** `knowledge_bases`, `bot_knowledge_bases`, `document_sections` (parent sections), `ingestion_runs`, `query_logs`. It also adds columns to `documents` and `document_chunks`, replaces `match_chunks` and `hybrid_search` with versions that require `filter_kb_id`, and seeds the `company_hr_policy` knowledge base linked to `HR_Policy_Rag_bot`.
+
+**Engine design:**
+- One FastAPI service hosting many bots. Bots are discovered from `rag/*/config.yaml`, so a new bot needs no change to `core/` or `app/`.
+- `core/` (shared): parsing, cleaning, chunking, embeddings, store, retrieval, generation, ingest, bot_config.
+- Endpoints: `POST /rag/{kb_slug}/ask`, `GET /rag/{kb_slug}/info`, `GET /health`.
+- Ingestion is CLI-only: `python -m scripts.ingest --bot company_hr_policy [--dry-run] [--force] [--upload] [--test-query "..."]`.
+
+**Chunking strategy:** structure-aware sections, parent/child chunks, a contextual header on every embedded chunk, no chunk crossing a policy boundary, one chunk per FAQ pair, timeline table rows turned into sentences, and separate chunk types for glossary and contacts.
+Result on the real PDF: 99 sections and 198 chunks (108 text, 45 FAQ, 26 table_row, 18 glossary, 1 contacts), average 133 tokens, maximum 483.
+
+**Retrieval and answers:**
+- Hybrid search (keyword + vector) is always limited to one knowledge base.
+- Below `min_similarity` (0.30) the bot refuses without calling the LLM.
+- Chunks are expanded to their parent section within a token budget.
+- Citations come only from the blocks the answer actually cites.
+- Every question is logged to `query_logs`, and a logging failure never fails the request.
+
+**Problems found and fixed:**
+- pymupdf4llm glued clauses together and dropped heading markers after page breaks. Structure is now detected with regexes on numbering, and glued clauses are split.
+- A regex split heading lines in two, which was caught by inspecting the chunk output.
+- Footers carrying a policy ID (for example `POL-FIN-004`) were not recognised as repeating. IDs are now normalised before counting.
+- The Appendix A section was wrongly given a policy ID.
+- Testing against a scratch Postgres found that pgvector's type was not found because the `extensions` schema was not on the search path. A shared `prepare_connection` sets `search_path` first.
+
+**Verification:**
+- 51 unit tests pass (1 integration test skipped without keys): chunking, config loading, bot discovery, `/ask` with everything mocked, `/health` never calling a provider, CORS.
+- The migration was applied twice to a throwaway pgvector Postgres (idempotent, one overload per function).
+- The ingestion code and API were run end to end against that database with stand-in embeddings: ingest, skip, force, failure rollback, answer and refusal paths, `query_logs`.
+- The real OpenAI and Groq calls were not exercised by Claude. The user ran those on their own machine and on Railway.
+
+**Model decisions:**
+- Embeddings: OpenAI `text-embedding-3-small` (1536 dimensions).
+- Generation: the prompt asked for Groq `llama-3.3-70b-versatile`, which was still listed on Groq as a production model. The user then hit a 502 from Groq with that model and found another model worked, and finally asked for **OpenAI `gpt-4o-mini` with the same OpenAI key**.
+- Generation `provider` is now a per-bot setting (`openai` or `groq`), and `GROQ_API_KEY` is optional.
+
+**Deployment:** the engine is a second Railway service (root directory `backend/engine-bots`). The user confirmed it runs with no errors.
+
+## 5. Test Arena + evals (RAG only)
+Prompt written by Claude from the user's requirements, saved as `Prompts/5_TestArena_Evals_LangSmith.txt`.
+- **Migration `003_test_arena.sql`:** `check_definitions` (thresholds, the single source of truth, 18 seeded rows incl. two new RAG
+  checks `answer_correctness` and `refusal_correctness`), `test_sets`, `test_cases`, `runs`, `run_case_results`. RLS on, no policies.
+- **UI API:** test-set/case CRUD, review, publish (real SHA-256, completeness check), new versions, run history, reports, thresholds.
+- **Engine (`evals/`):** `POST /evals/test-sets/{id}/generate` (PDF -> LLM question/answer cases, 20% out-of-scope, saved as
+  unreviewed) and `POST /evals/runs` (calls the bot over HTTP, scores with LangSmith `evaluate()` + one LLM-judge call per case +
+  code checks, aggregates with the audit rules, saves). `/ask` gained optional `includeContext`.
+- **Frontend:** mock store removed; Generate with AI, delete case, live run progress, LangSmith link, detailed case drawer,
+  Excel report with a Case Details sheet. Conversational/classifier runs show "coming soon".
+- **Models:** judge = `gpt-6.2-astra` (confirmed available on the user's key), generator defaults to the judge model.
+- **Decisions:** LangSmith is evaluation-only (no tracing); no auth on the new endpoints (demo, key deleted afterwards);
+  drafts may hold blank fields, publish requires complete + reviewed cases.
+- **Verified:** UI-API 39, Engine 111, frontend 30 tests; migrations 000-003 applied twice on a scratch Postgres; full browser flow
+  (create set -> generate -> review -> publish -> run -> results -> Excel download) with stand-ins for OpenAI and LangSmith.
+  Real OpenAI/LangSmith calls were NOT exercised by Claude.
+
+## Deviations from the prompts
+- The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
+- Keyword search treats the words of a question as OR rather than AND.
+- `hybrid_search` also returns the true cosine similarity, which the refusal threshold uses.
+- `--upload` needs `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, because Storage uploads go through Supabase's REST API.
+- The config accepts extra optional keys: `document_file`, `bot_name`, `refusal_message`, `cleaning`, `special_sections`, `embedding_model`, `embedding_dims`.
+- The generation provider changed from Groq to OpenAI at the user's request.
+
+## Security and process notes
+- No secrets in code or git: only `.env.example` files are committed, and `.env` is ignored in every service.
+- The user was told to paste keys and connection strings only into `.env` files, Railway or Vercel, never into chat.
+- RLS is enabled with no policies on every table, so only the backend connection can read or write.
+- Railway spending limit was skipped by the user (free tier); to be revisited if needed.
+
+## Open items
+1. Add the exact Vercel address to `ALLOWED_ORIGINS` on both Railway services (UI-API and engine), then hard-refresh the site.
+2. Set `bots.bot_url` for `HR_Policy_Rag_bot` to `https://<engine-url>/rag/company_hr_policy/ask` (if not done yet).
+3. Wire the frontend's `sendMessage()` to the bot's URL so the Playground shows real answers instead of canned ones. This is a later prompt.
+3b. Deploy the Test Arena: run migration 003, add LangSmith/judge variables to the Engine on Railway, `VITE_ENGINE_BASE_URL` on Vercel, redeploy UI-API, Engine and frontend.
+4. Later bots, designed for but not built: e-commerce policy, bank documents from the web (`source_type = 'web'`), and a `conversational/` folder for multi-turn bots with sessions.

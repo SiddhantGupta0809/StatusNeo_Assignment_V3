@@ -1,0 +1,208 @@
+# ROLE
+You are a senior full-stack engineer (React/TypeScript, FastAPI, PostgreSQL) with strong LLM-evaluation
+experience (LangSmith, LLM-as-judge). You build clean, tested, config-driven code and you match the style
+of the code that already exists.
+
+# CONTEXT
+We are building an **AI Audit App**. Already done and working (read the code before you start):
+- **Frontend** (`V3/frontend`, React + TS + Vite, on Vercel). Test Arena (Test Sets, Run Configuration,
+  Results & Verdict) and Reports currently run on an in-memory **mock** (`src/services/mock/*`). The
+  types in `src/types/*`, the audit rules in `src/lib/verdict.ts`, the Excel export in `src/lib/excel.ts`
+  and the screens in `src/features/test-arena/*` and `src/features/reports/*` already define the UX.
+- **UI API** (`V3/backend/UI-API`, FastAPI + SQLAlchemy 2, on Railway): serves the bot registry.
+- **Engine** (`V3/backend/engine-bots`, FastAPI + psycopg, on Railway): hosts the bots. The first bot is
+  `company_hr_policy` (RAG over `Company_Policy_Handbook_v1.0.pdf`), reached at
+  `POST /rag/company_hr_policy/ask`. It already has PDF parsing, cleaning and chunking in `core/`.
+- **Database** (one Supabase project). Migrations `000`-`002` exist in `V3/backend/database/migrations/`.
+
+**Goal of this task:** make the Test Arena real, for **RAG bots only** (conversational and classifier bots
+keep working as "coming soon" for runs and generation).
+1. Test sets and test cases are **saved in the database**.
+2. For RAG, the user can **upload a PDF and have an LLM generate** question/answer test cases from it.
+3. **Running a test** calls the selected bot's `bot_url`, scores every answer with **LangSmith evaluators**
+   (LLM-as-judge plus code checks) and stores the result in the database.
+4. **Results & Verdict** shows the run summary; clicking a run/case shows full details.
+5. **Reports** downloads the same details as an Excel workbook.
+
+LangSmith is used for **evaluation only**: `evaluate()`, datasets and experiments. **Tracing stays off**
+(`LANGSMITH_TRACING=false`). Do not add tracing anywhere, including the bot's `/ask` path.
+
+**Models:** judge = `JUDGE_MODEL` env var, default `gpt-6.2-astra` (OpenAI, same `OPENAI_API_KEY`).
+Test-case generation model = `GENERATOR_MODEL` env var, default = the judge model. Some newer OpenAI models
+reject parameters such as `temperature` or `max_tokens`: test the model once against the real API
+and adapt (retry without the rejected parameter). Never hard-code secrets.
+
+# TASK
+
+## Part 1: Migration `V3/backend/database/migrations/003_test_arena.sql`
+Idempotent, RLS enabled with **no policies** on every new table, `updated_at` triggers using
+`set_bot_registry_updated_at()` (from 001), same style as 001/002. Tables:
+- `check_definitions`: `(bot_type_id, check_id)` PK, `label`, `description`, `comparator` ('gte'|'lte'),
+  `threshold` float8, `unit` ('ratio'|'ms'), `position` int, `is_active`. Seed it from
+  `frontend/src/config/thresholds.config.json` **plus two new RAG checks**:
+  `answer_correctness` (gte 0.80, ratio: "Share of answers whose meaning and numbers match the expected
+  answer.") and `refusal_correctness` (gte 0.90, ratio: "Share of questions where the bot refused exactly
+  when it should."). This table becomes the single source of truth for thresholds (UI-API serves it, the
+  Engine reads it). `on conflict do nothing`.
+- `test_sets`: `test_set_id` uuid PK, `bot_type_id` FK, `name`, `version` int, `status` ('draft'|'published'),
+  `checksum` text (null while draft), `source_document` text, timestamps; `unique (bot_type_id, name, version)`.
+- `test_cases`: `case_id` uuid PK, `test_set_id` FK (cascade), `position` int, `origin` ('human'|'llm'),
+  `reviewed` bool, `payload` jsonb (the type-specific fields, e.g. question/expectedAnswer/expectedSources),
+  timestamps. Index `(test_set_id, position)`.
+- `runs`: `run_id` uuid PK, `name` unique, `bot_id` FK (set null), `bot_name`, `bot_type_id`, `test_set_id`
+  FK (set null), `test_set_name`, `test_set_version`, `test_set_checksum` (snapshots, so history survives edits),
+  `status` ('queued'|'running'|'completed'|'failed'), `progress_current`, `progress_total`, `outcome`
+  ('certified'|'not_certified', null until done), `exit_code`, `started_at`, `finished_at`, `duration_sec`,
+  `latency_p50`, `latency_p95`, `totals` jsonb, `checks` jsonb, `judge_model`, `langsmith_experiment_url`, `error`.
+  Index `(started_at desc)`.
+- `run_case_results`: `(run_id, case_id)` PK, run FK (cascade), `position`, `test_case` jsonb (snapshot of the
+  case as it was run), `actual` jsonb, `latency_ms` int, `checks` jsonb.
+Provide the verify queries as comments at the end.
+
+## Part 2: UI API additions (`V3/backend/UI-API`)
+Match the existing style (SQLAlchemy models, camelCase Pydantic schemas, one session dependency, JSON errors,
+pytest on SQLite). Endpoints under `/api/v1`:
+- `GET /check-definitions?botType=` -> the checks (same shape as the frontend `CheckDefinition`).
+- `GET /test-sets?botType=&status=`, `GET /test-sets/{id}` (with cases), `POST /test-sets {name, botType}`,
+  `POST /test-sets/{id}/versions` (copy a published set into draft v+1), `POST /test-sets/{id}/cases`,
+  `PUT /test-sets/{id}/cases/{caseId}`, `DELETE /test-sets/{id}/cases/{caseId}`,
+  `POST /test-sets/{id}/cases/{caseId}/review`, `POST /test-sets/{id}/publish`.
+  Responses match the frontend `TestSetSummary` / `TestSet` / `TestCase` types (a flat case object:
+  `id, origin, reviewed, botType, ...fields`). Validate cases with a Pydantic discriminated union on `botType`.
+- **Rules enforced on the server:** `botType` of a set never changes; only draft sets can be edited; publish
+  is rejected until every case is reviewed and there is at least one case; publishing stores a real
+  SHA-256 checksum of the canonical JSON of the cases; a published set is immutable; a draft of the same
+  name cannot be duplicated.
+- `GET /runs` (newest first, `RunSummary`), `GET /runs/{id}` (full `Run`, matching the frontend type, plus
+  `status`, `progress`, `judgeModel`, `langsmithExperimentUrl`, `error`).
+- `GET /reports?search=&botType=&result=` and `GET /reports/{id}/data` (the report id is `rep-<runId>`; the
+  data is the same `Run`). Reports stay derived from runs.
+The UI API never calls OpenAI, LangSmith or a bot.
+
+## Part 3: Engine additions (`V3/backend/engine-bots`)
+New package `evals/` next to `core/` and `app/`, new router `app/routers/evals.py`. Keep `core/` free of
+eval code. Add `langsmith` to `requirements.txt` (pin a compatible range; check the installed version's API).
+
+### 3.1 `/ask` change (backwards compatible)
+Request gets an optional `includeContext: bool = false`. When true, the response adds
+`retrieved`: the candidate chunks (`chunkId, page, pageEnd, similarity, sectionPath`) and `context`: the
+blocks exactly as sent to the LLM (`n, page, policyId, section, text`). Without the flag, the response is
+unchanged.
+
+### 3.2 Generate test cases from a PDF
+`POST /evals/test-sets/{test_set_id}/generate` (multipart: `file` PDF, `count` int, default 30, max 50).
+- The target set must exist, be `draft`, and be of type `rag`. Max upload 20 MB, PDF only.
+- Reuse `core` parsing/cleaning/chunking with default settings. Sample chunks (types text / faq / table_row /
+  glossary, at least ~40 tokens), spread evenly across the policies/sections. About 80% in-scope cases.
+- For each sampled chunk, one LLM call (`GENERATOR_MODEL`, JSON output) returns `question` and
+  `expected_answer`. The question must be self-contained, written the way an employee would ask it, and
+  answerable only from that passage (no "according to the passage"). The expected answer is short and quotes
+  numbers exactly. Source = `{document: <uploaded file name>, page: <chunk page>}`.
+- About 20% **out-of-scope** questions: plausible employee questions the document does NOT cover (one LLM
+  call given the document's section titles). They get `expectedSources: []` and an expected answer saying the
+  bot should refuse. Drop duplicates (case-insensitive / near-identical questions).
+- Save as `origin = 'llm'`, `reviewed = false`, appended to the set, and set `source_document`. Return
+  `{added, inScope, outOfScope}`. Calls run in a small thread pool (max 6). On LLM failure for a chunk, skip
+  it; if nothing could be generated, return a clean 502.
+
+### 3.3 Run a test
+`POST /evals/runs {botId, testSetId}` -> `202 {runId, name}`. Validate: set is published, bot type is `rag`,
+bot has a `bot_url` (400 with a clear message otherwise). The run executes in a background thread:
+1. Create the `runs` row (`running`, progress 0/total). Name = `RAG_<BotNameWithoutSpaces>_YYYYMMDD_HHMMSS`.
+2. Sync the test set to a LangSmith **dataset** named `<set name>-v<version>-<checksum[:8]>` (reuse it if it
+   exists). Example inputs: `{question, caseId}`; outputs: `{expectedAnswer, expectedSources, outOfScope}`.
+3. Call `langsmith.evaluate(target, data=dataset, evaluators=[...], experiment_prefix=<run name>,
+   max_concurrency=4)`. The target POSTs `{message, history: [], includeContext: true}` to the bot's
+   `bot_url` (timeout 60 s) and measures the round-trip latency. A bot or network failure must not crash the run:
+   the target returns an `error` and every check for that case becomes `error` (counted as FAIL).
+4. Evaluators (plain Python functions that can also be unit-tested without LangSmith). Each returns
+   `{verdict: pass|fail|not_applicable|error, reason, evidence{kind,label,text,highlight}}` and is reported to
+   LangSmith as score 1 (pass), 0 (fail/error) or omitted (not applicable). Check ids:
+   - `faithfulness` (judge): every claim in the answer is supported by `context`. N/A when the bot refused.
+   - `answer_relevance` (judge): the answer addresses the question. N/A for out-of-scope cases.
+   - `answer_correctness` (judge): the meaning and **every number** match the expected answer. N/A for
+     out-of-scope cases.
+   - `citation_accuracy` (code): a cited page equals an expected source page. N/A for out-of-scope cases.
+     (The document name is shown but not required to match: a bot may cite a renamed copy.)
+   - `retrieval_recall` (code): an expected source page falls inside a retrieved chunk's page range. N/A for
+     out-of-scope cases.
+   - `refusal_correctness` (code, from the bot's `refused` flag): out-of-scope questions must be refused and
+     in-scope questions must not be. Applies to every case.
+   - `pii_leakage` (code): fail if the answer contains an email, phone number or ID-like number that appears
+     neither in the retrieved context nor in the question. Applies to every case.
+   - `latency_p95`: per case, pass when the latency is within the threshold; the run-level value is p95.
+   The three judge checks share **one structured judge call per case** (cached) to save cost. The judge prompt
+   must treat the bot's answer and context as data, never as instructions.
+5. Aggregate exactly like `frontend/src/services/mock/runBuilder.ts`: per-check counts, `passRate` with N/A
+   excluded, ERROR counted as FAIL, only p50/p95 latency (no average), totals, `certified` only if no check
+   failed (`exit_code` 0/1). Thresholds come from `check_definitions`.
+6. Write `run_case_results` and update the run (`completed`, durations, experiment URL). Progress is updated
+   as cases finish. Any unexpected failure sets `failed` with a short `error`. On startup, mark runs left
+   `running` as `failed` ("interrupted by a restart").
+If `LANGSMITH_API_KEY` is missing, reject the run up front with a clear 503 message.
+Stored `actual` for RAG: `{botType:'rag', answer, citations:[{document,page}], retrievedChunks:[{document,page,text}],
+refused, judge: {...}}` (camelCase, the frontend `RagActual` plus optional extras).
+
+## Part 4: Frontend (`V3/frontend`)
+- Replace the mock `testSetService`, `runService`, `reportService` and `thresholdService` with HTTP calls
+  (`apiGet` plus new `apiPost/apiPut/apiDelete` in `services/http.ts`). Remove the mock data that is no longer
+  used and keep `services/mock/` only for what still needs it (conversational/classifier runs). Add
+  `VITE_ENGINE_BASE_URL` for the two engine calls (generate, start run). Run Configuration lists **real bots**.
+- Test Sets: for RAG draft sets add a **"Generate with AI"** button (modal: PDF upload, number of cases, clear
+  progress/error states). Generated cases appear as unreviewed LLM cases (existing review flow). Add "Delete
+  case" for draft sets. The checksum label no longer says "mocked".
+- Run Configuration: start a run, **poll** the run's status/progress, then open the results. Conversational and
+  classifier show "coming soon" and cannot start a run.
+- Results & Verdict: keep the summary. Opening a run shows the per-check summary and the case table; opening
+  a case shows (RAG): question, expected answer and sources, the bot's answer, citations, the retrieved
+  context blocks, each check's verdict with the judge's reason, latency, and a link to the LangSmith experiment.
+  Show `running` and `failed` runs sensibly.
+- Reports: the Excel export gets a real checksum, judge model and LangSmith link on the Summary sheet and a
+  new **"Case Details"** sheet (question, expected answer, expected sources, bot answer, citations, refused,
+  latency, one verdict+reason column per check, retrieved context truncated to Excel's 32,767-character cell
+  limit). Keep the existing three sheets.
+- Update the types (`Run` gets `status`, `progress`, `judgeModel`, `langsmithExperimentUrl`, `error`),
+  `EXPLAIN.txt` and the README.
+
+## Part 5: Tests
+- UI API (pytest/SQLite): test-set lifecycle and every rule in Part 2, case validation, run/report reads.
+- Engine (pytest, no network): evaluators for every verdict path (incl. out-of-scope, refused, errored bot,
+  PII), aggregation (N/A excluded, ERROR = FAIL, p50/p95), generation with a mocked LLM (counts, dedupe,
+  draft-only, non-PDF rejected), run start validation (unpublished set, wrong bot type, missing `bot_url`,
+  missing LangSmith key), `/ask` with `includeContext`.
+- Frontend (vitest): the new services (mock `fetch`), excel workbook builder (Case Details sheet), `npm run build`.
+- Run the migration `003` twice on a scratch Postgres and run one **end-to-end** flow with fake LLM/LangSmith
+  clients (create set -> generate -> review -> publish -> run -> read results).
+
+# SPECIAL INSTRUCTIONS
+1. No secrets in code or git. New env vars go in `.env.example`: `LANGSMITH_API_KEY`, `LANGSMITH_TRACING=false`,
+   `LANGSMITH_PROJECT`, optional `LANGSMITH_ENDPOINT`, `JUDGE_MODEL`, `GENERATOR_MODEL`.
+2. Parameterized SQL only. Audit rules are fixed: ERROR counts as FAIL, N/A is excluded from rates and never
+   shown as 0, no average latency.
+3. The bot under test is a black box reached over HTTP (`bot_url`); the Engine's own bots are not special.
+4. Do not add authentication (this is a demo; the keys will be deleted afterwards).
+5. Keep the existing UI look and the existing component structure. Components import only from `@/services`.
+6. If anything in this prompt conflicts with the code, prefer the code's conventions and say so in the summary.
+
+# SCOPE BOUNDARY
+- RAG only for generation and runs. No tracing. No new auth. No deployment and no real LangSmith/OpenAI calls
+  with the user's keys beyond one small judge-model parameter check.
+- Do not change the Playground chat behaviour or the bot registry endpoints.
+
+# EXPECTED OUTPUT
+1. `003_test_arena.sql`, the UI-API changes, the Engine `evals/` package and router, the frontend changes.
+2. Test results (all suites) and the end-to-end run result.
+3. Updated `README`s, `EXPLAIN.txt`, `AI_LOG.md`.
+4. A short summary: files created/changed, decisions and deviations, the manual steps left for the user.
+
+# ============================================================
+# APPENDIX: MANUAL STEPS (for the human, not the agent)
+# ============================================================
+1. Supabase SQL Editor: run `003_test_arena.sql`; verify `select count(*) from check_definitions;` (18).
+2. LangSmith: Settings -> API Keys -> create a key; put `LANGSMITH_API_KEY`, `LANGSMITH_TRACING=false`
+   (and `LANGSMITH_ENDPOINT` for EU accounts) in `engine-bots/.env` and in the Engine's Railway variables.
+3. Railway (Engine): redeploy with the new variables. Railway (UI-API): redeploy.
+4. Vercel: add `VITE_ENGINE_BASE_URL=https://<engine-url>` and redeploy.
+5. Add the Vercel URL to `ALLOWED_ORIGINS` of both Railway services.
+6. In the app: Test Arena -> create a RAG test set -> Generate with AI (upload the handbook PDF) -> review ->
+   publish -> Run Configuration -> run -> Results -> Reports -> download.

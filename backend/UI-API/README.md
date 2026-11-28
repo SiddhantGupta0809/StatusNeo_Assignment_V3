@@ -1,6 +1,6 @@
 # UI API (FastAPI)
 
-Read-only backend for the AI Audit App's **Playground bot data** (bot types, bots, endpoint URLs).
+Backend for the AI Audit App: the **bot registry** (Playground) and the **Test Arena data** (check thresholds, test sets and cases, run history, reports). It never calls OpenAI, LangSmith or a bot; the Engine does that.
 Python 3.12, FastAPI, SQLAlchemy 2.0, psycopg 3, Pydantic v2. Database: Supabase Postgres (+ pgvector).
 
 ```
@@ -24,6 +24,8 @@ Run the migrations in Supabase **in order** before starting the API (details in 
 
 1. `../database/migrations/000_rag_schema.sql` (vector tables and search functions)
 2. `../database/migrations/001_bot_registry.sql` (bot_types, bots, seed data)
+3. `../database/migrations/002_rag_engine.sql` (knowledge bases, search functions)
+4. `../database/migrations/003_test_arena.sql` (check_definitions, test_sets, test_cases, runs, run_case_results)
 
 ## Run locally
 
@@ -87,3 +89,11 @@ Set the service **Root Directory** to `backend/UI-API`, add `DATABASE_URL` and `
 - `pgvector` is in `requirements.txt` so vector columns can be mapped later; no vector models or endpoints exist yet.
 - Errors are clean JSON; stack traces and connection strings are logged server-side at most by type and never returned.
 - Row Level Security is on with no policies. The API connects through the Postgres connection (table owner), not the public Supabase API.
+
+## Test Arena endpoints (`/api/v1`)
+
+`GET /check-definitions?botType=`, `GET/POST /test-sets`, `GET /test-sets/{id}`, `POST /test-sets/{id}/versions`,
+`POST /test-sets/{id}/cases`, `PUT|DELETE /test-sets/{id}/cases/{caseId}`, `POST /test-sets/{id}/cases/{caseId}/review`,
+`POST /test-sets/{id}/publish`, `GET /runs`, `GET /runs/{id}`, `GET /reports`, `GET /reports/{id}/data`.
+Rules enforced on the server: a set's bot type never changes; only drafts can be edited; publish needs every case reviewed and
+complete and stores a real SHA-256 of the cases; a published set is immutable; one draft per name.

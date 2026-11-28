@@ -25,3 +25,100 @@ class BotTypeOut(CamelModel):
     code: str
     name: str
     description: str | None = None
+
+
+# ----------------------------------------------------------------------------- Test Arena
+from typing import Annotated, Any, Union  # noqa: E402
+
+from pydantic import Field  # noqa: E402
+
+
+class CheckDefinitionOut(CamelModel):
+    bot_type: str
+    id: str
+    label: str
+    description: str
+    comparator: Literal["gte", "lte"]
+    threshold: float
+    unit: Literal["ratio", "ms"]
+
+
+class SourceRef(CamelModel):
+    document: str = Field(default="", max_length=500)  # may be blank in a draft; publish checks it
+    page: int = Field(ge=1)
+
+
+class _CaseBase(CamelModel):
+    id: str | None = None  # ignored on create; the path decides on update
+    origin: Literal["human", "llm"] = "human"
+    reviewed: bool | None = None  # None: human cases start reviewed, LLM cases do not
+
+
+class RagCaseIn(_CaseBase):
+    bot_type: Literal["rag"]
+    question: str = Field(default="", max_length=2000)  # drafts may be incomplete; publish checks
+    expected_answer: str = Field(default="", max_length=4000)
+    expected_sources: list[SourceRef] = Field(default_factory=list)  # empty = out of scope
+
+
+class ConversationTurn(CamelModel):
+    user: str = Field(default="")
+    expected_behaviour: str = ""
+
+
+class ConversationalCaseIn(_CaseBase):
+    bot_type: Literal["conversational"]
+    title: str = Field(default="")
+    turns: list[ConversationTurn] = Field(min_length=1)
+    expects_refusal: bool = False
+
+
+class ClassifierCaseIn(_CaseBase):
+    bot_type: Literal["classifier"]
+    document_text: str = Field(default="")
+    file_name: str | None = None
+    expected_label: str = Field(default="")
+
+
+CaseIn = Annotated[Union[RagCaseIn, ConversationalCaseIn, ClassifierCaseIn], Field(discriminator="bot_type")]
+
+
+class TestSetCreate(CamelModel):
+    name: str = Field(min_length=1, max_length=200)
+    bot_type: BotTypeCode
+
+
+class TestSetSummaryOut(CamelModel):
+    id: str
+    name: str
+    bot_type: str
+    version: int
+    status: Literal["draft", "published"]
+    checksum: str  # "" while a draft
+    case_count: int
+    reviewed_count: int
+    updated_at: str
+    source_document: str | None = None
+
+
+class RunSummaryOut(CamelModel):
+    id: str
+    name: str
+    bot_type: str
+    bot_name: str
+    outcome: Literal["certified", "not_certified"] | None = None
+    status: Literal["queued", "running", "completed", "failed"]
+    started_at: str
+
+
+class ReportOut(CamelModel):
+    id: str
+    name: str
+    bot_type: str
+    bot_name: str
+    result: Literal["pass", "fail"]
+    run_id: str
+    created_at: str
+
+
+JsonObject = dict[str, Any]

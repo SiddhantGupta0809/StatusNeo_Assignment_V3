@@ -119,6 +119,24 @@ Prepared for later (not built): `source_type = 'web'` + `source_url` for documen
 Root directory `backend/engine-bots`, same region as Supabase, variables `DATABASE_URL`, `OPENAI_API_KEY`, `GROQ_API_KEY`,
 `ALLOWED_ORIGINS`. `railway.json` sets the start command and the `/health` check. Then point the bot at it (step 6 above).
 
+## Test Arena evals (generate test cases, run tests)
+
+LangSmith is used for **evaluation only** (datasets + `evaluate()`); tracing stays off. Variables: `LANGSMITH_API_KEY`,
+`LANGSMITH_TRACING=false`, `LANGSMITH_PROJECT`, optional `LANGSMITH_ENDPOINT` (EU), `JUDGE_MODEL` (default `gpt-6.2-astra`),
+optional `GENERATOR_MODEL` (default: the judge model). Needs migration `003_test_arena.sql`.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /evals/test-sets/{id}/generate` (multipart: `file` PDF, `count` 1-50) | Reads the PDF, samples passages across the document and has an LLM write question + expected answer + source page. About 20% are out-of-scope questions the bot must refuse. Saved as **unreviewed LLM cases** in a **draft RAG** test set. |
+| `POST /evals/runs` `{botId, testSetId}` -> `202 {runId, name}` | Calls the bot's `bot_url` for every case (black box, `includeContext: true`), scores each answer, saves the run. Poll `GET /api/v1/runs/{runId}` on the UI API. |
+
+Checks (thresholds live in the `check_definitions` table): `faithfulness`, `answer_relevance`, `answer_correctness` (one
+judge call per case), `citation_accuracy` (cited page = expected page), `retrieval_recall` (expected page inside a retrieved
+chunk), `refusal_correctness` (out-of-scope must be refused, in-scope must not), `pii_leakage` (emails/phones/IDs in the answer
+that are not in the context), `latency_p95`. ERROR counts as FAIL, NOT APPLICABLE is excluded from rates, only p50/p95 latency.
+Runs left `running` by a restart are marked `failed` at startup. `/ask` with `"includeContext": true` also returns `retrieved`
+(candidate chunks) and `context` (the blocks the model saw).
+
 ## Troubleshooting
 
 - 404 on `/rag/<slug>/ask`: folder name / `kb_slug` / `knowledge_bases.slug` do not match.
