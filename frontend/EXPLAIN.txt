@@ -220,6 +220,9 @@ services/thresholdService.ts pass/fail thresholds from the database (check_defin
 features/test-arena/test-sets/GenerateCasesModal.tsx  PDF upload + number of cases for "Generate with AI".
 features/test-arena/results/ResultsPage.tsx           polls a running run, shows progress, failure, the verdict,
                             the judge model and the LangSmith experiment link; the case drawer shows the full detail.
+services/botChatService.ts    real POST to a bot's endpoint (message + last 20 turns). Used by sendMessage() for CONVERSATIONAL bots;
+                            RAG chat is still canned. Plain error messages, 60 s timeout, citations = links with an Official / Third-party tag.
+features/test-arena/test-sets/GenerateConversationsModal.tsx  paste policy text (no file) -> LLM writes test conversations.
 lib/format.ts               formatLatency: latency is always shown as "p50 / p95", information only (never a check, never an average).
 lib/excel.ts                adds the "Case Details" sheet (input, expected, bot output, citations, every check, context).
 test/fixtures.ts            a completed RAG run used by the Excel tests.

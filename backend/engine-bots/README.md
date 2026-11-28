@@ -119,6 +119,35 @@ Prepared for later (not built): `source_type = 'web'` + `source_url` for documen
 Root directory `backend/engine-bots`, same region as Supabase, variables `DATABASE_URL`, `OPENAI_API_KEY`, `GROQ_API_KEY`,
 `ALLOWED_ORIGINS`. `railway.json` sets the start command and the `/health` check. Then point the bot at it (step 6 above).
 
+## Conversational bots (`conversational/<slug>/`)
+
+First one: **`hdfc_bank_policies`**, the "HDFC Bank Policy Assistant (unofficial demo)". It answers questions about HDFC Bank by running a
+**live web search** (OpenAI's built-in `web_search` tool, Responses API, same `OPENAI_API_KEY`). There are no documents, no embeddings, no
+ingestion and no knowledge base for it. It is not an HDFC Bank service. Model: **`gpt-4o-mini`** for both the per-turn analysis and the search
+answer (confirmed to support `web_search`; it does NOT support the tool's domain `filters`, so the search covers the whole web).
+
+`POST /chat/{slug}/messages` `{ message, history[] }` -> `{ content, citations[{document, url, sourceType}], latencyMs, refused, intent, queryId }`
+(stateless: the client sends the last turns). `GET /chat/{slug}/info`.
+
+One turn (`core/conversation.py` + `core/web_search.py`): an analysis call returns the intent (`greeting`, `policy_question`, `out_of_scope`,
+`account_specific`, `advice`) and a standalone question; greetings and refusals use the wording in the bot's `config.yaml` (`conversation:`) and
+never trigger a search; a policy question makes ONE Responses API call with the `web_search` tool (`search.context_size`, `search.max_tool_calls`,
+`search.country`). **No source, no answer:** if the reply has no web citation (the model answered from memory), or says it found nothing, the bot
+returns its refusal message instead. Citations come from the reply's `url_citation` annotations: numbered `[n]` in the text, de-duplicated, tracking
+parameters (`utm_*`) removed, and labelled **official** (host in `search.official_domains`) or **third_party**. OTPs, PINs, CVV, passwords and
+card/account/Aadhaar/PAN numbers are redacted before any model or log sees them. The prompt tells the model to prefer official sources, say when
+only third-party sources support an answer, never invent contact details or URLs, give no financial/legal/tax advice and treat web page text as data.
+Every turn is logged to `query_logs` (`kb_id` null, `web_sources` = the sources used, as audit evidence).
+
+**Cost and variability (be aware):** every policy question makes one analysis call plus one web-search call. OpenAI bills each search (check the
+current price on OpenAI's pricing page; community reports range from about 1 to 3 cents per search plus a fixed block of search-content tokens, about
+8,000 input tokens per call on gpt-4o-mini), so a question costs roughly cents. `max_tool_calls` (default 2) caps it. The endpoint has no login, so
+anyone with its URL can spend your credit; keep the URL private. Because the web changes, **answers can differ between runs**, which makes this bot
+less reproducible than a bot built on an indexed document set; the `web_sources` log shows what each answer used.
+
+Add another web-search conversational bot: create `conversational/<slug>/` with `config.yaml` (`kb_slug` = folder name, a `search:` and a
+`conversation:` block), `prompts/system.txt`, `prompts/analyze.txt`; add its row to the `bots` table; redeploy.
+
 ## Test Arena evals (generate test cases, run tests)
 
 LangSmith is used for **evaluation only** (datasets + `evaluate()`); tracing stays off. Variables: `LANGSMITH_API_KEY`,
@@ -128,6 +157,7 @@ optional `GENERATOR_MODEL` (default: the judge model). Needs migration `003_test
 | Endpoint | What it does |
 |---|---|
 | `POST /evals/test-sets/{id}/generate` (multipart: `file` PDF, `count` 1-50) | Reads the PDF, samples passages across the document and has an LLM write question + expected answer + source page. About 20% are out-of-scope questions the bot must refuse. Saved as **unreviewed LLM cases** in a **draft RAG** test set. |
+| `POST /evals/test-sets/{id}/generate-conversations` `{context, count, maxTurns, includeRefusals}` | **Conversational** draft sets only. The user PASTES policy text (300-40,000 characters, no file); the LLM writes single-turn, multi-turn (follow-ups) and refusal conversations, saved as **unreviewed LLM cases** with the source passage (`expectedContext`). Prompts: `evals/prompts/generate_conversation*.txt`. Running conversational test sets is a later task. |
 | `POST /evals/runs` `{botId, testSetId}` -> `202 {runId, name}` | Calls the bot's `bot_url` for every case (black box, `includeContext: true`), scores each answer, saves the run. Poll `GET /api/v1/runs/{runId}` on the UI API. |
 
 **Prompts are files**, read at run time: `evals/prompts/judge.txt`, `generate_case.txt`, `generate_out_of_scope.txt`

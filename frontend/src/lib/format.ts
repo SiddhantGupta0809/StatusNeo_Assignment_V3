@@ -26,6 +26,9 @@ export function formatThreshold(c: Pick<CheckResult, 'comparator' | 'threshold' 
   return `${symbol} ${c.unit === 'ms' ? formatMs(c.threshold) : formatPercent(c.threshold)}`;
 }
 
+/** "Document, page 4" (just "Document" when the source has no page number). */
+export const formatCitation = (c: { document: string; page: number }): string => (c.page > 0 ? `${c.document}, page ${c.page}` : c.document);
+
 export const formatDateTime = (iso: string): string =>
   new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 

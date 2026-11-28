@@ -71,10 +71,31 @@ class SpecialSections(_Strict):
     contacts: list[str] = ["Key Contacts"]
 
 
+class ConversationConfig(_Strict):
+    """Wording of a conversational bot. Bot-specific text lives in the bot's config.yaml, never in core/."""
+
+    greeting_reply: str = "Hello! How can I help you?"
+    out_of_scope_reply: str = "I can only help with questions about the documents I was built on. {official_channels}"
+    account_specific_reply: str = "I can't see or change anyone's accounts or transactions. {official_channels}"
+    advice_reply: str = "I can't give financial, legal or tax advice. {official_channels}"
+    sensitive_data_notice: str = "Please do not share OTPs, PINs, passwords or card/account numbers. I have ignored what you shared."
+    official_channels: str = "Please use the official website, app or your nearest branch."
+    analyze_prompt_file: str = "prompts/analyze.txt"
+
+
+class SearchConfig(_Strict):
+    """A bot that answers from a live web search (OpenAI's built-in web_search tool) instead of a knowledge base."""
+
+    official_domains: list[str] = ["hdfcbank.com", "hdfc.bank.in", "hdfcbankltd.com"]  # only used to LABEL a source "official"
+    context_size: Literal["low", "medium", "high"] = "medium"  # more = better answers, higher cost
+    max_tool_calls: int = Field(2, ge=1, le=5)  # hard cap on searches per answer (cost control)
+    country: str = Field("IN", min_length=2, max_length=2)  # approximate user location, for relevant results
+
+
 class BotConfig(_Strict):
     kb_slug: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     display_name: str
-    document_title: str
+    document_title: str = ""  # RAG bots (shown in citations); a web-search bot has no documents
     document_file: str | None = None  # file name shown in citations; defaults to document_title
     bot_name: str | None = None  # row in the bots table; defaults to the first bot linked to the KB
     embedding_model: str = "text-embedding-3-small"
@@ -87,10 +108,13 @@ class BotConfig(_Strict):
     cleaning: CleaningConfig = CleaningConfig()
     special_sections: SpecialSections = SpecialSections()
     system_prompt_file: str = "prompts/system.txt"
+    conversation: ConversationConfig | None = None  # set for conversational bots
+    search: SearchConfig | None = None  # set for web-search bots: no knowledge base, no retrieval
 
     # filled in by load_bot_config, not by the YAML
     bot_dir: Path = Path(".")
     system_prompt: str = ""
+    analyze_prompt: str = ""
 
     def chunking_snapshot(self) -> dict:
         """The settings stored in knowledge_bases.chunking_config / ingestion_runs."""
@@ -131,6 +155,11 @@ def load_bot_config(bot_dir: Path | str) -> BotConfig:
 
     cfg.bot_dir = bot_dir
     cfg.system_prompt = prompt_path.read_text(encoding="utf-8").strip()
+    if cfg.conversation:
+        analyze_path = bot_dir / cfg.conversation.analyze_prompt_file
+        if not analyze_path.is_file():
+            raise BotConfigError(f"{path}: analysis prompt file '{cfg.conversation.analyze_prompt_file}' not found")
+        cfg.analyze_prompt = analyze_path.read_text(encoding="utf-8").strip()
     return cfg
 
 

@@ -1,0 +1,36 @@
+kb_slug: hdfc_bank_policies                       # the bot's URL slug (a web-search bot has no knowledge base)
+display_name: HDFC Bank Policy Assistant (unofficial demo)
+bot_name: HDFC_Bank_Conversational_bot            # row in the bots table (for query_logs)
+refusal_message: >-
+  I couldn't find a reliable source for this. Please check the official HDFC Bank website or contact the bank
+  through its official channels.
+generation:
+  provider: openai
+  model: gpt-4o-mini                              # used for BOTH the per-turn analysis and the web-search answer
+  temperature: 0.2
+  max_tokens: 700
+history:
+  max_turns: 6                                    # previous turns used for follow-up questions
+search:                                           # answers come from OpenAI's built-in web search, not from a knowledge base
+  context_size: medium                            # low | medium | high (more = better answers, higher cost)
+  max_tool_calls: 2                               # hard cap on searches per answer (cost control)
+  country: IN                                     # approximate user location, for relevant results
+  official_domains: [hdfcbank.com, hdfc.bank.in, hdfcbankltd.com]   # only used to LABEL a source "official"
+conversation:                                     # the bot's own wording; core/ knows nothing about HDFC
+  greeting_reply: >-
+    Hello! I'm an unofficial demo assistant that answers questions about HDFC Bank's policies and services using
+    a live web search, for example complaints and grievance redressal, customer compensation or charges.
+    I'm not an HDFC Bank service, and my answers can be wrong or out of date. What would you like to know?
+  out_of_scope_reply: >-
+    I can only help with questions about HDFC Bank's policies and services, so I can't help with that.
+    You could ask me, for example, how complaints are handled or how compensation for a failed transaction works.
+  account_specific_reply: >-
+    I can't see or change anyone's accounts, cards, loans or transactions. {official_channels}
+  advice_reply: >-
+    I can explain what published sources say, but I can't give financial, legal or tax advice or decide what is
+    right for you. {official_channels}
+  sensitive_data_notice: >-
+    For your safety, please never share OTPs, PINs, CVV, passwords or full card or account numbers with anyone,
+    including me. I have not used what you shared.
+  official_channels: >-
+    For anything specific to your own account, please use HDFC Bank's official website or app, or visit your nearest branch.

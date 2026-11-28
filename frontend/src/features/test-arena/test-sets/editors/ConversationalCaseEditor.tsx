@@ -15,6 +15,11 @@ export function ConversationalCaseEditor({ value, onChange, readOnly }: EditorPr
         <input type="checkbox" checked={value.expectsRefusal} disabled={readOnly} onChange={(e) => onChange({ ...value, expectsRefusal: e.target.checked })} />
         The bot is expected to refuse (enables the refusal-correctness check)
       </label>
+      <Textarea
+        label="Source text (optional)" rows={3} value={value.expectedContext ?? ''} disabled={readOnly}
+        placeholder="The policy text this scenario is based on. A later run can compare the bot's answers with it."
+        onChange={(e) => onChange({ ...value, expectedContext: e.target.value })}
+      />
       {value.turns.map((t, i) => (
         <fieldset key={i} className="space-y-2 rounded-md border bg-background p-3">
           <legend className="px-1 text-xs font-semibold">Turn {i + 1}</legend>

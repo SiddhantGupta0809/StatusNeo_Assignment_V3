@@ -12,7 +12,12 @@ interface TestCaseBase {
 
 export interface SourceRef {
   document: string;
+  /** 0 when the source has no page number. */
   page: number;
+  /** Link to the source (a web page found by a web-search bot). */
+  url?: string | null;
+  /** Web-search bots: whether the source is an official one or a third-party site. */
+  sourceType?: 'official' | 'third_party';
 }
 
 export interface RagTestCase extends TestCaseBase {
@@ -40,6 +45,8 @@ export interface ConversationalTestCase extends TestCaseBase {
   turns: ConversationTurn[];
   /** True when the correct behaviour is to refuse (drives the "refusal correctness" check). */
   expectsRefusal: boolean;
+  /** The policy text this case was written from (filled in by "Generate with AI"). Optional. */
+  expectedContext?: string;
 }
 
 export interface ClassifierTestCase extends TestCaseBase {

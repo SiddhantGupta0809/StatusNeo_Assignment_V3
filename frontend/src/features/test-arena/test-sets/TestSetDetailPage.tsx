@@ -12,6 +12,7 @@ import { shortHash } from '@/lib/format';
 import { useAsync } from '@/hooks/useAsync';
 import { CaseCard } from './CaseCard';
 import { GenerateCasesModal } from './GenerateCasesModal';
+import { GenerateConversationsModal } from './GenerateConversationsModal';
 import { newTestCase } from './newTestCase';
 
 /** 2a (detail). View/edit one test set's cases, review them, and publish or version it. */
@@ -87,11 +88,17 @@ export function TestSetDetailPage() {
       {!locked && (
         <div className="mt-3 flex flex-wrap gap-2">
           <Button variant="outline" onClick={addCase} disabled={busy}><Plus className="h-4 w-4" aria-hidden />Add case</Button>
-          {set.botType === 'rag' && <Button variant="outline" onClick={() => setGenOpen(true)} disabled={busy}><Sparkles className="h-4 w-4" aria-hidden />Generate with AI</Button>}
+          {(set.botType === 'rag' || set.botType === 'conversational') && <Button variant="outline" onClick={() => setGenOpen(true)} disabled={busy}><Sparkles className="h-4 w-4" aria-hidden />Generate with AI</Button>}
         </div>
       )}
+      {set.botType === 'conversational' && (
+        <GenerateConversationsModal
+          open={genOpen} testSetId={set.id} onClose={() => setGenOpen(false)}
+          onDone={(r) => { setNotice(`Added ${r.added} unreviewed conversation${r.added === 1 ? '' : 's'} (${r.singleTurn} single-turn, ${r.multiTurn} multi-turn, ${r.refusals} refusal). Review each one before publishing.`); ts.reload(); }}
+        />
+      )}
       <GenerateCasesModal
-        open={genOpen} testSetId={set.id} onClose={() => setGenOpen(false)}
+        open={genOpen && set.botType === 'rag'} testSetId={set.id} onClose={() => setGenOpen(false)}
         onDone={(r) => { setNotice(`Added ${r.added} unreviewed case${r.added === 1 ? '' : 's'} (${r.inScope} in scope, ${r.outOfScope} out of scope). Review each one before publishing.`); ts.reload(); }}
       />
     </>

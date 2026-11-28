@@ -72,6 +72,7 @@ class ConversationalCaseIn(_CaseBase):
     title: str = Field(default="")
     turns: list[ConversationTurn] = Field(min_length=1)
     expects_refusal: bool = False
+    expected_context: str = Field(default="", max_length=6000)  # the policy text the case was written from (optional)
 
 
 class ClassifierCaseIn(_CaseBase):

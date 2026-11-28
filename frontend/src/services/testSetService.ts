@@ -1,5 +1,5 @@
 import type { BotType, TestCase, TestSet, TestSetSummary } from '@/types';
-import { apiDelete, apiGet, apiPost, apiPut, enginePostForm } from './http';
+import { apiDelete, apiGet, apiPost, apiPut, enginePost, enginePostForm } from './http';
 
 const base = '/api/v1/test-sets';
 
@@ -36,6 +36,16 @@ export const markCaseReviewed = (testSetId: string, caseId: string) => apiPost<T
 
 /** POST /test-sets/{id}/publish -> TestSet. Rejected until every case is reviewed and complete. */
 export const publishTestSet = (id: string) => apiPost<TestSet>(`${base}/${id}/publish`);
+
+export interface GenerateConversationsInput { context: string; count: number; maxTurns: number; includeRefusals: boolean }
+export interface GenerateConversationsResult { added: number; singleTurn: number; multiTurn: number; refusals: number }
+
+/**
+ * POST {engine}/evals/test-sets/{id}/generate-conversations. Conversational DRAFT sets only.
+ * The LLM writes conversations from the policy text you PASTE (no document upload); they arrive as unreviewed LLM cases.
+ */
+export const generateConversationCases = (testSetId: string, input: GenerateConversationsInput) =>
+  enginePost<GenerateConversationsResult>(`/evals/test-sets/${testSetId}/generate-conversations`, input);
 
 export interface GenerateResult { added: number; inScope: number; outOfScope: number }
 

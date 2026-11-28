@@ -48,6 +48,12 @@ select tablename, rowsecurity from pg_tables where schemaname = 'public' order b
 - Functions/stored procedures live in the migration that owns them (`set_bot_registry_updated_at`
   in `001`, the search functions in `000`).
 
+## 004_conversational_bot.sql (conversational web-search bot)
+
+Run after 002. Makes `query_logs.kb_id` optional (a web-search bot has no knowledge base), adds `query_logs.web_sources` (jsonb: the web sources an
+answer used) and seeds the bot `HDFC_Bank_Conversational_bot`. Idempotent. Then set the bot's `bot_url` to
+`https://<engine-url>/chat/hdfc_bank_policies/messages`. (RAG query logging keeps working before and after this migration.)
+
 ## 003_test_arena.sql (Test Arena)
 
 Run after 001 (and 002). Creates `check_definitions` (the pass/fail thresholds, seeded with 18 rows), `test_sets`,

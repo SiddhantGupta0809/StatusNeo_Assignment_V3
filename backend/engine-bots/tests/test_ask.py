@@ -167,7 +167,7 @@ def test_a_new_bot_folder_works_without_code_changes(rec, tmp_path, monkeypatch)
     monkeypatch.setattr(store, "get_kb", lambda conn, slug: kb)
     monkeypatch.setattr(store, "kb_stats", lambda conn, kb_id: {"document": None, "lastIngestion": None})
 
-    with TestClient(create_app(rag_root=tmp_path, pool=FakePool())) as c:
+    with TestClient(create_app(rag_root=tmp_path, pool=FakePool(), conversational_root=tmp_path / "none")) as c:
         assert c.get("/health").json()["bots"] == ["ecommerce_policy"]
         info = c.get("/rag/ecommerce_policy/info").json()
         assert info["displayName"] == "Shop Assistant" and info["knowledgeBase"]["chunkCount"] == 0

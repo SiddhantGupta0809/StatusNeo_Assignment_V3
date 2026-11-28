@@ -11,3 +11,12 @@ describe('formatLatency', () => {
     expect(formatLatency({ p50: 1, p95: 2 }).toLowerCase()).not.toMatch(/avg|average|mean/);
   });
 });
+
+import { formatCitation } from './format';
+
+describe('formatCitation', () => {
+  it('shows the page only when there is one', () => {
+    expect(formatCitation({ document: 'Customer Compensation Policy', page: 4 })).toBe('Customer Compensation Policy, page 4');
+    expect(formatCitation({ document: 'Code of Commitment', page: 0 })).toBe('Code of Commitment');
+  });
+});

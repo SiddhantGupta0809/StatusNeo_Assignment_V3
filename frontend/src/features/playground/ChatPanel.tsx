@@ -16,7 +16,7 @@ export function ChatPanel({ bot }: { bot: Bot }) {
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, typing]);
 
   const submit = (e: FormEvent) => { e.preventDefault(); void send(draft); setDraft(''); };
-  const hint = bot.type === 'rag' ? 'e.g. How many days of sick leave do I get?' : 'e.g. Hello, I want to take a week off in December.';
+  const hint = bot.type === 'rag' ? 'e.g. How many days of sick leave do I get?' : 'e.g. Hello! What can you help me with?';
 
   return (
     <Card>
@@ -26,6 +26,12 @@ export function ChatPanel({ bot }: { bot: Bot }) {
       </CardHeader>
       <CardContent className="space-y-3">
         <EndpointLine url={bot.endpointUrl} />
+        {bot.type === 'conversational' && (
+          <p role="note" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">
+            This is a test bot. Answers come from a live web search and may be wrong or out of date; the official website is the final authority.
+            Never share personal or account details such as OTPs, PINs, passwords or card and account numbers.
+          </p>
+        )}
         <div aria-live="polite" className="flex h-[26rem] flex-col gap-3 overflow-y-auto rounded-md border bg-background p-3">
           {messages.length === 0 && !typing && <p className="m-auto text-sm text-muted-foreground">No messages yet. {hint}</p>}
           {messages.map((m) => <MessageBubble key={m.id} message={m} />)}

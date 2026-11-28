@@ -122,6 +122,27 @@ UI API no longer lists it as a check (an older `latency_p95` row in `check_defin
 results page shows a "Latency (p50 / p95)" card marked "for information only", and the Excel Summary has one
 "Latency p50 / p95" row. Per-case latency is still shown as a single measurement in the case table and the Case Details sheet.
 
+## 6. Conversational bot for HDFC Bank (live web search)
+Prompts `Prompts/6_Conversational_HDFC_Bot.txt` (reviewed: gpt-4o-mini, public data, conversational test RUNS deferred) and then
+`Prompts/7_Conversational_Web_Search.txt`, a change request after the user said the bot should simply search the internet.
+- **First attempt (prompt 6): PDF documents** (fetch script, `sources.yaml`, generic chunker, `doc_key`). hdfcbank.com answers scripted downloads with
+  HTTP 403, and the user did not want PDFs or embeddings. **All of it was removed** (prompt 7, Part 1); the HR handbook RAG ingestion is unchanged
+  (99 sections, 198 chunks).
+- **Final design:** `core/web_search.py` (OpenAI Responses API `web_search` tool + citation parsing) and `core/conversation.py` (analyse, route,
+  search, cite), `app/routers/chat.py`. Stateless. Model `gpt-4o-mini` for the analysis and the search. Whole-web search by the user's choice.
+- **D2 check (one real call):** gpt-4o-mini supports `web_search` with `user_location`, `max_tool_calls` and sources, but the tool's `filters`
+  (domain restriction) are rejected for that model, so the optional `allowed_domains` setting was dropped.
+- **Safeguards for the open web:** no web source = no answer (refusal instead of a from-memory answer); each source is labelled Official or
+  Third-party (`search.official_domains`); the prompt prefers official sources, flags third-party-only answers and treats page text as data;
+  `utm_*` stripped; OTP/PIN/card numbers redacted before any model or log; `max_tool_calls` caps cost.
+- **Database:** migration 004 (replaced before it was ever applied): `query_logs.kb_id` nullable + `web_sources` jsonb + the bot row.
+- **Playground:** conversational bots call their real endpoint; citations are links with Official/Third-party tags; the notice says answers come
+  from a live web search. RAG chat is still mocked (unchanged).
+- **Test Arena:** "Generate with AI" for conversational draft sets from PASTED text (unchanged); conversational test RUNS are a later prompt.
+- **Cost / variability:** about cents per policy question (search is billed per call); answers vary between runs because the web changes.
+- **Verified:** engine 212, UI-API 41, frontend 45 tests; migration 004 twice on a scratch Postgres (RAG logging works before and after it); the
+  browser flow with a stand-in OpenAI (greeting, cited answer, follow-up, no-source refusal, account refusal, OTP). One real call only (the D2 check).
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.

@@ -178,3 +178,14 @@ def test_other_bot_types_are_stored_too(client, case):
     ts = make_set(client, "Other", case["botType"])
     res = client.post(f"/api/v1/test-sets/{ts['id']}/cases", json=case)
     assert res.status_code == 201 and res.json()["botType"] == case["botType"]
+
+
+def test_a_conversational_case_keeps_its_source_context(client):
+    ts = make_set(client, "Chats", "conversational")
+    case = {"botType": "conversational", "title": "Compensation", "turns": [{"user": "What if my UPI payment fails?", "expectedBehaviour": "The bot should state T+1."}],
+            "expectsRefusal": False, "expectedContext": "UPI reversals are due within T+1 day."}
+    res = client.post(f"/api/v1/test-sets/{ts['id']}/cases", json=case)
+    assert res.status_code == 201 and res.json()["expectedContext"] == "UPI reversals are due within T+1 day."
+    assert client.get(f"/api/v1/test-sets/{ts['id']}").json()["cases"][0]["expectedContext"].startswith("UPI")
+    assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json={**case, "expectedContext": "x" * 6001}).status_code == 422
+    assert client.post(f"/api/v1/test-sets/{ts['id']}/publish").status_code == 200  # still publishable

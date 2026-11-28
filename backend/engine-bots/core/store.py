@@ -141,18 +141,21 @@ def get_sections(conn, section_ids: list[int]) -> dict[int, SectionRow]:
 
 
 def log_query(conn, **f: Any) -> str:
-    """Insert one query_logs row. Callers must treat a failure here as non-fatal."""
-    with conn.cursor() as cur:
+    """Insert one query_logs row. Callers must treat a failure here as non-fatal.
+
+    `web_sources` (the sources a web-search bot used) is only written when given, so RAG logging works before and after migration 004.
+    """
+    base = ["bot_id", "kb_id", "question", "history_turns", "retrieved_chunk_ids", "similarity_scores", "answer", "refused",
+            "model", "prompt_tokens", "completion_tokens", "retrieval_ms", "generation_ms", "total_ms", "error"]
+    columns = base + (["web_sources"] if f.get("web_sources") is not None else [])
+    params = {c: f.get(c) for c in columns}
+    if "web_sources" in params:
+        params["web_sources"] = Jsonb(params["web_sources"])
+    with conn.cursor() as cur:  # the column list is fixed above, never taken from user input
         cur.execute(
-            """insert into public.query_logs
-                 (bot_id, kb_id, question, history_turns, retrieved_chunk_ids, similarity_scores,
-                  answer, refused, model, prompt_tokens, completion_tokens,
-                  retrieval_ms, generation_ms, total_ms, error)
-               values (%(bot_id)s, %(kb_id)s, %(question)s, %(history_turns)s, %(retrieved_chunk_ids)s,
-                       %(similarity_scores)s, %(answer)s, %(refused)s, %(model)s, %(prompt_tokens)s,
-                       %(completion_tokens)s, %(retrieval_ms)s, %(generation_ms)s, %(total_ms)s, %(error)s)
-               returning query_id""",
-            f,
+            f"insert into public.query_logs ({', '.join(columns)}) "
+            f"values ({', '.join('%(' + c + ')s' for c in columns)}) returning query_id",
+            params,
         )
         return str(cur.fetchone()[0])
 

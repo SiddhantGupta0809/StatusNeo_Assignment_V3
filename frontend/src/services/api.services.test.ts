@@ -115,3 +115,15 @@ describe('run, report and threshold services', () => {
     expect(call().url).toBe('http://api.test/api/v1/check-definitions?botType=rag');
   });
 });
+
+describe('conversation generation', () => {
+  it('posts the pasted text and options to the Engine (no file upload)', async () => {
+    use({ added: 10, singleTurn: 4, multiTurn: 4, refusals: 2 });
+    const { generateConversationCases } = await import('./testSetService');
+    const input = { context: 'policy text '.repeat(40), count: 10, maxTurns: 3, includeRefusals: true };
+    await expect(generateConversationCases('ts-9', input)).resolves.toEqual({ added: 10, singleTurn: 4, multiTurn: 4, refusals: 2 });
+    expect(call().url).toBe('http://engine.test/evals/test-sets/ts-9/generate-conversations');
+    expect(JSON.parse(call().init.body as string)).toEqual(input);
+    expect((call().init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+});

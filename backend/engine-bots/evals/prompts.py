@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 
 PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
-NAMES = ("judge", "generate_case", "generate_out_of_scope")
+NAMES = ("judge", "generate_case", "generate_out_of_scope", "generate_conversation", "generate_conversation_refusal")
 
 
 class PromptError(RuntimeError):
