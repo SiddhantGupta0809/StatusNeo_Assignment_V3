@@ -84,6 +84,19 @@ def test_publish_needs_cases_and_every_case_reviewed(client):
     assert res.status_code == 200 and res.json()["status"] == "published"
 
 
+def test_the_source_passage_is_stored_with_the_case_and_is_part_of_the_checksum(client):
+    ts = make_set(client)
+    case = add_case(client, ts["id"], expectedContext="Casual Leave needs 1 working day of notice.")
+    assert case["expectedContext"] == "Casual Leave needs 1 working day of notice."
+    got = client.get(f"/api/v1/test-sets/{ts['id']}").json()["cases"][0]
+    assert got["expectedContext"].startswith("Casual Leave")
+    assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json={**RAG_CASE, "expectedContext": "x" * 6001}).status_code == 422
+    first = client.post(f"/api/v1/test-sets/{ts['id']}/publish").json()["checksum"]
+    other = make_set(client, "Other")
+    add_case(client, other["id"])
+    assert client.post(f"/api/v1/test-sets/{other['id']}/publish").json()["checksum"] != first
+
+
 def test_a_blank_draft_case_is_allowed_but_blocks_publishing(client):
     ts = make_set(client)
     blank = add_case(client, ts["id"], question="", expectedAnswer="", expectedSources=[{"document": "", "page": 1}])
@@ -104,7 +117,7 @@ def test_publish_stores_a_real_sha256_of_the_cases(client):
     ts = make_set(client)
     add_case(client, ts["id"])
     published = client.post(f"/api/v1/test-sets/{ts['id']}/publish").json()
-    payload = {k: v for k, v in RAG_CASE.items() if k != "botType"}
+    payload = {**{k: v for k, v in RAG_CASE.items() if k != "botType"}, "expectedContext": ""}
     expected = hashlib.sha256(json.dumps([payload], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
     assert published["checksum"] == expected and len(expected) == 64
 

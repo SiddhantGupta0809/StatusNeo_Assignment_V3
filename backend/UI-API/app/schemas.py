@@ -59,6 +59,7 @@ class RagCaseIn(_CaseBase):
     question: str = Field(default="", max_length=2000)  # drafts may be incomplete; publish checks
     expected_answer: str = Field(default="", max_length=4000)
     expected_sources: list[SourceRef] = Field(default_factory=list)  # empty = out of scope
+    expected_context: str = Field(default="", max_length=6000)  # the passage the answer comes from (optional)
 
 
 class ConversationTurn(CamelModel):

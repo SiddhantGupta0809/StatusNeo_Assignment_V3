@@ -12,7 +12,7 @@ from typing import Callable
 import httpx
 
 from core.settings import Settings
-from evals import store
+from evals import prompts, store
 from evals.aggregate import aggregate_run
 from evals.evaluators import BotOutput, CaseInput, evaluate_case
 from evals.judge import JsonLLM
@@ -38,7 +38,7 @@ def run_name(bot_name: str, now: datetime) -> str:
 
 def _case_input(case: dict) -> CaseInput:
     return CaseInput(case_id=case["id"], question=case["question"], expected_answer=case.get("expectedAnswer", ""),
-                     expected_sources=case.get("expectedSources") or [])
+                     expected_sources=case.get("expectedSources") or [], expected_context=case.get("expectedContext", ""))
 
 
 def call_bot(url: str, question: str, post: Callable = httpx.post) -> BotOutput:
@@ -71,9 +71,9 @@ def call_bot(url: str, question: str, post: Callable = httpx.post) -> BotOutput:
 class Scorer:
     """Runs all checks for a case ONCE (one judge call), then serves each LangSmith evaluator from the cache."""
 
-    def __init__(self, cases: list[dict], thresholds: dict[str, dict], llm: JsonLLM | None) -> None:
+    def __init__(self, cases: list[dict], thresholds: dict[str, dict], llm: JsonLLM | None, judge_prompt: str | None = None) -> None:
         self.cases = {c["id"]: c for c in cases}
-        self.thresholds, self.llm = thresholds, llm
+        self.thresholds, self.llm, self.judge_prompt = thresholds, llm, judge_prompt
         self.outputs: dict[str, BotOutput] = {}
         self._results: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -88,7 +88,7 @@ class Scorer:
         with lock:
             if case_id not in self._results:
                 out = self.outputs.get(case_id) or BotOutput(error="The case was not executed.")
-                self._results[case_id] = evaluate_case(_case_input(self.cases[case_id]), out, self.thresholds, self.llm)
+                self._results[case_id] = evaluate_case(_case_input(self.cases[case_id]), out, self.thresholds, self.llm, self.judge_prompt)
             return self._results[case_id]
 
 
@@ -112,10 +112,11 @@ def execute_run(pool, *, run_id: uuid.UUID, bot: dict, test_set: dict, definitio
     started = time.perf_counter()
     cases = test_set["cases"]
     thresholds = {d["check_id"]: d for d in definitions}
-    scorer = Scorer(cases, thresholds, llm)
+    scorer: Scorer | None = None
     done, done_lock = [0], threading.Lock()
 
     def target(inputs: dict) -> dict:
+        assert scorer is not None
         out = call_bot(bot["bot_url"], inputs["question"], post)
         scorer.record(inputs["caseId"], out)
         with done_lock:
@@ -130,6 +131,7 @@ def execute_run(pool, *, run_id: uuid.UUID, bot: dict, test_set: dict, definitio
 
     def make_evaluator(check_id: str):
         def evaluator(inputs: dict, outputs: dict) -> dict:
+            assert scorer is not None
             if inputs["caseId"] not in scorer.outputs and outputs:
                 scorer.record(inputs["caseId"], BotOutput.from_dict(outputs))
             res = scorer.results(inputs["caseId"])[check_id]
@@ -139,6 +141,10 @@ def execute_run(pool, *, run_id: uuid.UUID, bot: dict, test_set: dict, definitio
         return evaluator
 
     try:
+        # Fetch the eval prompt at RUN time (from evals/prompts/judge.txt) and note which wording scored this run.
+        judge_prompt = prompts.load("judge")
+        prompt_version = prompts.prompt_version("judge")
+        scorer = Scorer(cases, thresholds, llm, judge_prompt)
         examples = [{"inputs": {"question": c["question"], "caseId": c["id"]},
                      "outputs": {"expectedAnswer": c.get("expectedAnswer", ""),
                                  "expectedSources": c.get("expectedSources") or [],
@@ -149,7 +155,7 @@ def execute_run(pool, *, run_id: uuid.UUID, bot: dict, test_set: dict, definitio
             evaluators=[make_evaluator(d["check_id"]) for d in definitions], experiment_prefix=name,
             max_concurrency=MAX_CONCURRENCY,
             metadata={"bot": bot["bot_name"], "testSet": test_set["name"], "version": test_set["version"],
-                      "judgeModel": settings.judge_model},
+                      "judgeModel": settings.judge_model, "judgePromptVersion": prompt_version},
         )
 
         case_results = []
@@ -188,6 +194,10 @@ def start_run(pool, settings: Settings, bot_id: str, test_set_id: str, *, backen
         raise RunRequestError(503, "LANGSMITH_API_KEY is not set on the Engine, so runs are disabled.")
     if not settings.openai_api_key:
         raise RunRequestError(503, "OPENAI_API_KEY is not set on the Engine, so runs are disabled.")
+    try:
+        prompts.load("judge")
+    except prompts.PromptError as exc:
+        raise RunRequestError(500, str(exc)) from None
 
     with pool.connection() as conn:
         bot = store.get_bot(conn, int(bot_id))

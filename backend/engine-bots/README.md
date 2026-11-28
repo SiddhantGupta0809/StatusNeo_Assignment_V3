@@ -130,10 +130,20 @@ optional `GENERATOR_MODEL` (default: the judge model). Needs migration `003_test
 | `POST /evals/test-sets/{id}/generate` (multipart: `file` PDF, `count` 1-50) | Reads the PDF, samples passages across the document and has an LLM write question + expected answer + source page. About 20% are out-of-scope questions the bot must refuse. Saved as **unreviewed LLM cases** in a **draft RAG** test set. |
 | `POST /evals/runs` `{botId, testSetId}` -> `202 {runId, name}` | Calls the bot's `bot_url` for every case (black box, `includeContext: true`), scores each answer, saves the run. Poll `GET /api/v1/runs/{runId}` on the UI API. |
 
+**Prompts are files**, read at run time: `evals/prompts/judge.txt`, `generate_case.txt`, `generate_out_of_scope.txt`
+(loader: `evals/prompts.py`). Edit a file and the next run/generation uses it (on Railway: commit + redeploy). Every run
+records a short `judgePromptVersion` hash in its LangSmith experiment metadata. A missing prompt file stops the run up front.
+
 Checks (thresholds live in the `check_definitions` table): `faithfulness`, `answer_relevance`, `answer_correctness` (one
-judge call per case), `citation_accuracy` (cited page = expected page), `retrieval_recall` (expected page inside a retrieved
-chunk), `refusal_correctness` (out-of-scope must be refused, in-scope must not), `pii_leakage` (emails/phones/IDs in the answer
-that are not in the context), `latency_p95`. ERROR counts as FAIL, NOT APPLICABLE is excluded from rates, only p50/p95 latency.
+judge call per case), `citation_accuracy`, `retrieval_recall`, `refusal_correctness` (out-of-scope must be refused, in-scope must not), `pii_leakage` (emails/phones/IDs in the answer
+that are not in the context), `latency_p95`.
+
+**The checks rely on the content, not page numbers**, because a section can continue onto the next page and the bot may
+retrieve it from a different place. Each generated case stores the source passage (`expectedContext`). `citation_accuracy` and
+`retrieval_recall` pass when the cited/retrieved text contains the same passage (60% of its 6-word runs), or when the page is
+within one page of the expected page. The judge gets the passage too and passes `answer_correctness` when the retrieved context
+contains the same information and the answer is consistent with it, even if the wording or page differs. Hand-written cases
+without a passage fall back to the page rule (with the one-page tolerance). ERROR counts as FAIL, NOT APPLICABLE is excluded from rates, only p50/p95 latency.
 Runs left `running` by a restart are marked `failed` at startup. `/ask` with `"includeContext": true` also returns `retrieved`
 (candidate chunks) and `context` (the blocks the model saw).
 

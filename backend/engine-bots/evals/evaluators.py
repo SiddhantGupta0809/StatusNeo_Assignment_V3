@@ -10,9 +10,48 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from evals import judge as judge_mod
+from evals import prompts
 
 CHECK_IDS = ("faithfulness", "answer_relevance", "answer_correctness", "citation_accuracy",
              "retrieval_recall", "refusal_correctness", "pii_leakage", "latency_p95")
+
+
+# A section can continue onto the next page and the bot may retrieve it from a slightly different place, so a page number
+# alone is a weak signal. The checks compare the TEXT of the expected passage with what the bot retrieved/cited.
+SAME_CONTEXT = 0.6  # share of the expected passage's 6-word runs that must appear in the retrieved text
+SHORT_PASSAGE_WORDS = 6
+PAGE_TOLERANCE = 1  # a cited/retrieved page within +-1 of the expected page still counts (text continues across pages)
+
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+def _words(text: str) -> list[str]:
+    return _WORD.findall(text.lower())
+
+
+def containment(passage: str, text: str, n: int = SHORT_PASSAGE_WORDS) -> float:
+    """Share of the passage that appears in `text` (1.0 = all of it). Uses n-word runs, so common words do not match."""
+    pw, tw = _words(passage), _words(text)
+    if not pw or not tw:
+        return 0.0
+    if len(pw) < n:  # a very short passage (e.g. one table row): every word must be there
+        tset = set(tw)
+        return sum(w in tset for w in pw) / len(pw)
+    wanted = {tuple(pw[i:i + n]) for i in range(len(pw) - n + 1)}
+    have = {tuple(tw[i:i + n]) for i in range(len(tw) - n + 1)}
+    return len(wanted & have) / len(wanted)
+
+
+def same_context(passage: str, text: str) -> bool:
+    if not passage.strip():
+        return False
+    need = 1.0 if len(_words(passage)) < SHORT_PASSAGE_WORDS else SAME_CONTEXT
+    return containment(passage, text) >= need
+
+
+def near_expected_page(case: "CaseInput", first: int, last: int | None = None) -> bool:
+    last = first if last is None else last
+    return any(first - PAGE_TOLERANCE <= p <= last + PAGE_TOLERANCE for p in case.expected_pages)
 
 
 @dataclass
@@ -21,6 +60,7 @@ class CaseInput:
     question: str
     expected_answer: str
     expected_sources: list[dict]  # [{document, page}]; empty = out of scope
+    expected_context: str = ""  # the passage the expected answer was written from ("" for older / hand-written cases)
 
     @property
     def out_of_scope(self) -> bool:
@@ -71,11 +111,21 @@ def check_citation_accuracy(case: CaseInput, out: BotOutput) -> dict:
     if case.out_of_scope:
         return _v("not_applicable", "No expected source is defined: the question is intentionally out of scope for the knowledge base.",
                   "retrieved_chunk", label, text)
+    block_by_chunk = {b.get("chunkId"): b for b in out.context if b.get("chunkId") is not None}
+    for c in out.citations:
+        page = c.get("page")
+        if page is not None and near_expected_page(case, int(page)):
+            exact = int(page) in case.expected_pages
+            why = (f"The cited source matches the expected source ({_src(case.expected_sources)})." if exact else
+                   f"The cited page {page} is next to the expected page(s) {sorted(case.expected_pages)}; the text continues across pages.")
+            return _v("pass", why, "retrieved_chunk", label, text)
+        block = block_by_chunk.get(c.get("chunkId"))
+        if block and same_context(case.expected_context, block.get("text", "")):
+            return _v("pass", f"The cited passage (page {page}) contains the same text as the expected source, so the citation is correct "
+                              f"even though the page differs.", "retrieved_chunk", label, text)
     cited = {int(c["page"]) for c in out.citations if c.get("page") is not None}
-    if cited & case.expected_pages:
-        return _v("pass", f"The cited source matches the expected source ({_src(case.expected_sources)}).", "retrieved_chunk", label, text)
     reason = "The bot returned no citations." if not cited else \
-        f"The cited page(s) {sorted(cited)} do not include the expected page(s) {sorted(case.expected_pages)}."
+        f"The cited page(s) {sorted(cited)} and their text do not match the expected source (page(s) {sorted(case.expected_pages)})."
     return _v("fail", reason, "retrieved_chunk", label, text)
 
 
@@ -83,17 +133,23 @@ def check_retrieval_recall(case: CaseInput, out: BotOutput) -> dict:
     if case.out_of_scope:
         return _v("not_applicable", "No expected source is defined: the question is intentionally out of scope for the knowledge base.",
                   "retrieved_chunk", "Retrieved chunks", _chunks_text(out))
-    covered: set[int] = set()
-    for r in out.retrieved:
-        if r.get("page") is not None:
-            covered.update(range(int(r["page"]), int(r.get("pageEnd") or r["page"]) + 1))
-    hit = covered & case.expected_pages
     text = _chunks_text(out)
-    if hit:
-        return _v("pass", f"The expected source ({_src(case.expected_sources)}) was among the retrieved chunks.",
-                  "retrieved_chunk", f"Retrieved chunks (expected page {sorted(hit)[0]} found)", text)
-    return _v("fail", f"None of the {len(out.retrieved)} retrieved chunks covers the expected page(s) {sorted(case.expected_pages)}.",
-              "retrieved_chunk", "Retrieved chunks (expected page missing)", text)
+    # 1. the SAME text was retrieved (a retrieved chunk, or a block sent to the model, contains the expected passage)
+    for r in out.retrieved:
+        if same_context(case.expected_context, r.get("text", "")):
+            return _v("pass", "A retrieved chunk contains the same text as the expected source.", "retrieved_chunk",
+                      "Retrieved chunks (same text found)", text)
+    for b in out.context:
+        if same_context(case.expected_context, b.get("text", "")):
+            return _v("pass", "The context sent to the model contains the same text as the expected source.", "retrieved_chunk",
+                      "Retrieved chunks (same text found)", text)
+    # 2. otherwise fall back to the page, with one page of tolerance because sections continue onto the next page
+    for r in out.retrieved:
+        if r.get("page") is not None and near_expected_page(case, int(r["page"]), int(r.get("pageEnd") or r["page"])):
+            return _v("pass", f"A retrieved chunk covers the expected page(s) {sorted(case.expected_pages)} (or the page next to it).",
+                      "retrieved_chunk", "Retrieved chunks (expected page found)", text)
+    return _v("fail", f"None of the {len(out.retrieved)} retrieved chunks contains the expected text or covers the expected page(s) "
+                      f"{sorted(case.expected_pages)}.", "retrieved_chunk", "Retrieved chunks (expected source missing)", text)
 
 
 def _chunks_text(out: BotOutput) -> str:
@@ -190,7 +246,8 @@ def judged_checks(case: CaseInput, out: BotOutput, judgement: dict | None) -> di
     return res
 
 
-def evaluate_case(case: CaseInput, out: BotOutput, thresholds: dict[str, dict], llm: judge_mod.JsonLLM | None) -> dict[str, dict]:
+def evaluate_case(case: CaseInput, out: BotOutput, thresholds: dict[str, dict], llm: judge_mod.JsonLLM | None,
+                  judge_prompt: str | None = None) -> dict[str, dict]:
     """All check results for one case, keyed by check id. Never raises: failures become 'error' verdicts."""
     if out.error:  # the bot call itself failed: every check is an ERROR (counted as FAIL)
         e = _v("error", f"The bot could not be called: {out.error}", "log_line", f"Run log - {case.case_id}",
@@ -200,7 +257,8 @@ def evaluate_case(case: CaseInput, out: BotOutput, thresholds: dict[str, dict], 
     judgement, judge_error = None, None
     if needs_judge(case, out):
         try:
-            judgement = judge_mod.judge_case(llm, case.question, case.expected_answer, out.answer, out.context)
+            judgement = judge_mod.judge_case(llm, case.question, case.expected_answer, out.answer, out.context,
+                                             case.expected_context, judge_prompt if judge_prompt is not None else prompts.load("judge"))
         except Exception as exc:  # noqa: BLE001 - a judge outage must not crash the run
             judge_error = f"The judge could not be reached: {type(exc).__name__}"
     results: dict[str, dict] = {}

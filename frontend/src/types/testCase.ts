@@ -21,6 +21,11 @@ export interface RagTestCase extends TestCaseBase {
   expectedAnswer: string;
   /** Empty array = the question is intentionally out of scope for the knowledge base. */
   expectedSources: SourceRef[];
+  /**
+   * The passage of the document the expected answer comes from (filled in by "Generate with AI").
+   * The checks compare this TEXT with what the bot retrieved, so a section that continues onto the next page still matches.
+   */
+  expectedContext?: string;
 }
 
 export interface ConversationTurn {

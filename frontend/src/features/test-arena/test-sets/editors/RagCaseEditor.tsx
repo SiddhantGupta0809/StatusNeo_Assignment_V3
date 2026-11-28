@@ -12,6 +12,11 @@ export function RagCaseEditor({ value, onChange, readOnly }: EditorProps<RagTest
     <div className="space-y-3">
       <Textarea label="Question" rows={2} value={value.question} disabled={readOnly} onChange={(e) => onChange({ ...value, question: e.target.value })} />
       <Textarea label="Expected answer" rows={3} value={value.expectedAnswer} disabled={readOnly} onChange={(e) => onChange({ ...value, expectedAnswer: e.target.value })} />
+      <Textarea
+        label="Source passage (optional)" rows={4} value={value.expectedContext ?? ''} disabled={readOnly}
+        placeholder="The text of the document the answer comes from. The checks compare this text with what the bot retrieved, so a page shift does not fail the case."
+        onChange={(e) => onChange({ ...value, expectedContext: e.target.value })}
+      />
       <fieldset className="space-y-2">
         <legend className="text-xs font-semibold text-muted-foreground">Expected source document(s) / page(s)</legend>
         {value.expectedSources.length === 0 && <p className="text-sm text-muted-foreground">No sources: this question is intentionally out of scope, so citation checks will be NOT APPLICABLE.</p>}

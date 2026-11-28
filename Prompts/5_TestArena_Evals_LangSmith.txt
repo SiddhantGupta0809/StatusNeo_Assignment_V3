@@ -122,10 +122,14 @@ bot has a `bot_url` (400 with a clear message otherwise). The run executes in a 
    - `answer_relevance` (judge): the answer addresses the question. N/A for out-of-scope cases.
    - `answer_correctness` (judge): the meaning and **every number** match the expected answer. N/A for
      out-of-scope cases.
-   - `citation_accuracy` (code): a cited page equals an expected source page. N/A for out-of-scope cases.
-     (The document name is shown but not required to match: a bot may cite a renamed copy.)
-   - `retrieval_recall` (code): an expected source page falls inside a retrieved chunk's page range. N/A for
-     out-of-scope cases.
+   - `citation_accuracy` (code): the cited passage contains the same TEXT as the case's source passage
+     (`expectedContext`), or a cited page is within one page of an expected page (sections continue across pages).
+     N/A for out-of-scope cases. The document name is shown but not required to match.
+   - `retrieval_recall` (code): a retrieved chunk or context block contains the same text as the source passage, or
+     a retrieved chunk's page range is within one page of an expected page. N/A for out-of-scope cases.
+   Judge prompt: rely on the CONTENT of the context, never on page numbers; `answer_correctness` passes when the
+   answer matches the expected answer OR the retrieved context contains the same information as the source passage
+   and the answer is consistent with it.
    - `refusal_correctness` (code, from the bot's `refused` flag): out-of-scope questions must be refused and
      in-scope questions must not be. Applies to every case.
    - `pii_leakage` (code): fail if the answer contains an email, phone number or ID-like number that appears
@@ -142,6 +146,10 @@ bot has a `bot_url` (400 with a clear message otherwise). The run executes in a 
 If `LANGSMITH_API_KEY` is missing, reject the run up front with a clear 503 message.
 Stored `actual` for RAG: `{botType:'rag', answer, citations:[{document,page}], retrievedChunks:[{document,page,text}],
 refused, judge: {...}}` (camelCase, the frontend `RagActual` plus optional extras).
+
+### 3.5 Prompts are files
+The judge and generator prompts live in `evals/prompts/*.txt` (judge, generate_case, generate_out_of_scope) and are
+read at run time by `evals/prompts.py`. A run records a short prompt-version hash in the LangSmith experiment metadata.
 
 ## Part 4: Frontend (`V3/frontend`)
 - Replace the mock `testSetService`, `runService`, `reportService` and `thresholdService` with HTTP calls

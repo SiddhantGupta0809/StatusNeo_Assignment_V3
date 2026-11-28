@@ -38,12 +38,13 @@ def test_generates_a_mix_of_in_scope_and_out_of_scope_cases():
     in_scope = [c for c in out.cases if c["expectedSources"]]
     assert len(in_scope) == 8
     for c in in_scope:
-        assert set(c) == {"question", "expectedAnswer", "expectedSources"} and c["expectedAnswer"]
+        assert set(c) == {"question", "expectedAnswer", "expectedSources", "expectedContext"} and c["expectedAnswer"]
+        assert 40 < len(c["expectedContext"]) <= 4000  # the source passage is saved with the case
         (src,) = c["expectedSources"]
         assert src["document"] == "Handbook.pdf" and 6 <= src["page"] <= 40  # content pages only
     assert len({c["expectedSources"][0]["page"] for c in in_scope}) >= 4  # spread over the document
     oos = [c for c in out.cases if not c["expectedSources"]]
-    assert len(oos) == 2 and all("refuse" in c["expectedAnswer"] for c in oos)
+    assert len(oos) == 2 and all("refuse" in c["expectedAnswer"] and "expectedContext" not in c for c in oos)
 
 
 def test_questions_are_unique():

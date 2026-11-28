@@ -107,8 +107,9 @@ def test_ask_returns_context_only_when_asked(client, rec):
     full = client.post("/rag/company_hr_policy/ask", json={"message": "How many sick leave days?", "includeContext": True}).json()
     assert [r["chunkId"] for r in full["retrieved"]] == [1, 2]
     assert full["retrieved"][0] == {"chunkId": 1, "page": 14, "pageEnd": 14, "similarity": 0.82,
-                                    "sectionPath": "Leave Policy (POL-HR-003) > Policy Details and Rules"}
-    assert full["context"][0] == {"n": 1, "document": "Company_Policy_Handbook_v1.0.pdf", "page": 14, "policyId": "POL-HR-003",
+                                    "sectionPath": "Leave Policy (POL-HR-003) > Policy Details and Rules",
+                                    "text": "You get 12 sick days per year."}
+    assert full["context"][0] == {"n": 1, "chunkId": 1, "document": "Company_Policy_Handbook_v1.0.pdf", "page": 14, "policyId": "POL-HR-003",
                                   "section": "Leave Policy (POL-HR-003) > Policy Details and Rules", "text": "You get 12 sick days per year."}
     assert [c["n"] for c in full["context"]] == [1, 2]
 

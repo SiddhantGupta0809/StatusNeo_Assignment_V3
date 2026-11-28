@@ -55,10 +55,12 @@ class RetrievedChunk(_Camel):
     page_end: int | None = None
     similarity: float
     section_path: str | None = None
+    text: str = ""  # the chunk text, so a test run can compare it with the expected passage
 
 
 class ContextBlockOut(_Camel):
     n: int
+    chunk_id: int | None = None
     document: str
     page: int | None = None
     policy_id: str | None = None
@@ -167,11 +169,11 @@ def ask(kb_slug: str, body: AskRequest, request: Request) -> AskResponse:
         doc = cfg.document_file or cfg.document_title
         reply.retrieved = [
             RetrievedChunk(chunk_id=h.chunk_id, page=h.page_start, page_end=h.page_end,
-                           similarity=round(h.similarity, 4), section_path=h.section_path)
+                           similarity=round(h.similarity, 4), section_path=h.section_path, text=h.content)
             for h in found.candidates
         ]
         reply.context = [
-            ContextBlockOut(n=b.n, document=doc, page=b.page, policy_id=b.policy_id,
+            ContextBlockOut(n=b.n, chunk_id=b.chunk_id, document=doc, page=b.page, policy_id=b.policy_id,
                             section=b.section_path, text=b.text)
             for b in found.blocks
         ]

@@ -101,6 +101,15 @@ Prompt written by Claude from the user's requirements, saved as `Prompts/5_TestA
   (create set -> generate -> review -> publish -> run -> results -> Excel download) with stand-ins for OpenAI and LangSmith.
   Real OpenAI/LangSmith calls were NOT exercised by Claude.
 
+### Follow-up: prompts as files, content-based checks
+- Eval prompts moved to `backend/engine-bots/evals/prompts/` (`judge.txt`, `generate_case.txt`, `generate_out_of_scope.txt`),
+  loaded at run time by `evals/prompts.py`; each run records a `judgePromptVersion` hash.
+- Reason: a policy section can continue onto the next page, so page numbers between the judge/test case and the bot can differ.
+  Generated cases now store the source passage (`expectedContext`). `citation_accuracy` and `retrieval_recall` compare TEXT (same
+  passage = pass) with a one-page tolerance; the judge prompt was rewritten to rely on the context content and to pass
+  `answer_correctness` when the retrieved context contains the same information. `/ask?includeContext` now also returns chunk text
+  and chunk ids. UI-API/frontend accept and show `expectedContext`.
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.

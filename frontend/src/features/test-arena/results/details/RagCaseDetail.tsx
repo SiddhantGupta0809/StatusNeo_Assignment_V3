@@ -18,6 +18,11 @@ export function RagCaseDetail({ testCase, actual, highlight }: { testCase: RagTe
       <Section title="Sources">
         <Pair expectedTitle="Expected source(s)" actualTitle="Cited by the bot" expected={refs(testCase.expectedSources)} actual={<HighlightedText text={cited(actual.citations)} highlight={highlight} />} />
       </Section>
+      {testCase.expectedContext && (
+        <Section title="Expected source passage">
+          <p className="whitespace-pre-wrap rounded-md border bg-card p-3 text-xs">{testCase.expectedContext}</p>
+        </Section>
+      )}
       <Section title="Context the bot sent to its language model">
         {actual.retrievedChunks.length === 0 && <p className="text-sm text-muted-foreground">No context was used{actual.refused ? ' (the bot refused)' : ''}.</p>}
         <ul className="space-y-2">
