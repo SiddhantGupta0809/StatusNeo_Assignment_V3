@@ -99,13 +99,18 @@ def test_a_run_loads_the_judge_prompt_at_start_and_records_its_version(monkeypat
 
 
 def test_start_run_fails_fast_when_the_judge_prompt_is_missing(monkeypatch):
+    from evals import store
+    from tests.conftest import FakePool
+
     def missing(name):
-        raise prompts.PromptError("Prompt file not found: evals/prompts/judge.txt")
+        raise prompts.PromptError(f"Prompt file not found: evals/prompts/{name}.txt")
     monkeypatch.setattr(runner.prompts, "load", missing)
-    with pytest.raises(runner.RunRequestError, match="Prompt file not found") as e:
-        runner.start_run(None, Settings(OPENAI_API_KEY="k", LANGSMITH_API_KEY="l", _env_file=None), "1", str(uuid.uuid4()),
-                         backend_factory=lambda s: None, llm_factory=lambda s: None, now=datetime.now)
-    assert e.value.status == 500
+    for bot_type, prompt in (("rag", "judge"), ("conversational", "judge_conversation")):  # each bot type needs ITS prompt
+        monkeypatch.setattr(store, "get_bot", lambda conn, bid, t=bot_type: {"bot_id": 1, "bot_name": "b", "bot_url": "u", "bot_type_id": 1, "bot_type": t})
+        with pytest.raises(runner.RunRequestError, match=f"evals/prompts/{prompt}.txt") as e:
+            runner.start_run(FakePool(), Settings(OPENAI_API_KEY="k", LANGSMITH_API_KEY="l", _env_file=None), "1", str(uuid.uuid4()),
+                             backend_factory=lambda s: None, llm_factory=lambda s: None, now=datetime.now)
+        assert e.value.status == 500
 
 
 # ------------------------------------------------------------------ text beats page numbers

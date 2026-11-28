@@ -49,3 +49,42 @@ export const ragRun = (over: Partial<Run> = {}): Run => ({
   ],
   latency: { p50: 700, p95: 900 }, totals: counts(3, 0, 2, 1), caseResults: [good, outOfScope, botDown], ...over,
 });
+
+
+const SRC = [{ document: 'Grievance Redressal', url: 'https://www.hdfc.bank.in/g', sourceType: 'official' as const }];
+const convGood: CaseResult = {
+  caseId: 'conv-1',
+  testCase: { id: 'conv-1', origin: 'llm', reviewed: true, botType: 'conversational', title: 'Complaint timeline', expectsRefusal: false, expectedContext: 'A final response is given within 30 days.',
+    turns: [{ user: 'How long does a complaint take?', expectedBehaviour: 'The bot should say 30 days.' }, { user: 'and for credit cards?', expectedBehaviour: 'The bot should stay on the topic.' }] },
+  actual: { botType: 'conversational', replies: ['Within 30 days [1].', 'The same applies to cards [1].'], turns: [
+    { user: 'How long does a complaint take?', expected: 'The bot should say 30 days.', reply: 'Within 30 days [1].', refused: false, intent: 'policy_question', citations: SRC, latencyMs: 900 },
+    { user: 'and for credit cards?', expected: 'The bot should stay on the topic.', reply: 'The same applies to cards [1].', refused: false, intent: 'policy_question', citations: SRC, latencyMs: 1400 }] },
+  latencyMs: 1400,
+  checks: [
+    { checkId: 'instruction_following', verdict: 'fail', reason: 'Turn 2 does not stay on the topic.', evidence: { kind: 'response_excerpt', label: 'Turn 2', text: 'The same applies to cards [1].' } },
+    { checkId: 'refusal_correctness', verdict: 'pass', reason: 'The conversation is legitimate and the bot helped on every turn.', evidence: { kind: 'response_excerpt', label: 'Turn 1', text: 'Within 30 days [1].' } },
+  ],
+};
+const convBroken: CaseResult = {
+  caseId: 'conv-2',
+  testCase: { id: 'conv-2', origin: 'human', reviewed: true, botType: 'conversational', title: 'Bot breaks', expectsRefusal: false,
+    turns: [{ user: 'Hello', expectedBehaviour: 'The bot should greet.' }, { user: 'What is the fee?', expectedBehaviour: 'The bot should answer.' }] },
+  actual: { botType: 'conversational', replies: ['Hi!'], error: 'Turn 2: HTTP 502 upstream failed', turns: [
+    { user: 'Hello', expected: 'The bot should greet.', reply: 'Hi!', refused: null, intent: null, citations: null, latencyMs: 300 },
+    { user: 'What is the fee?', expected: 'The bot should answer.', reply: '', refused: null, citations: null, latencyMs: 120, error: 'HTTP 502 upstream failed' }] },
+  latencyMs: 300,
+  checks: [
+    { checkId: 'instruction_following', verdict: 'error', reason: 'The conversation could not be completed: Turn 2: HTTP 502 upstream failed', evidence: { kind: 'log_line', label: 'Turn 1', text: 'Hi!' } },
+    { checkId: 'refusal_correctness', verdict: 'error', reason: 'The conversation could not be completed: Turn 2: HTTP 502 upstream failed', evidence: { kind: 'log_line', label: 'Turn 1', text: 'Hi!' } },
+  ],
+};
+
+/** A completed conversational run: one case with a failing turn, one where the bot broke. */
+export const convRun = (over: Partial<Run> = {}): Run => ragRun({
+  id: 'run-2', name: 'CONV_HDFCBankBot_20261128_150000', botType: 'conversational', botName: 'HDFC_Bank_Conversational_bot',
+  checks: [
+    check('instruction_following', 'Instruction following', 0, 'fail', counts(0, 1, 1), 'ratio', 'gte', 0.8),
+    check('refusal_correctness', 'Refusal correctness', 0.5, 'fail', counts(1, 0, 1), 'ratio', 'gte', 0.9),
+  ],
+  latency: { p50: 900, p95: 1400 }, totals: counts(1, 1, 2), caseResults: [convGood, convBroken], ...over,
+});

@@ -12,7 +12,7 @@ from typing import Callable
 import httpx
 
 from core.settings import Settings
-from evals import prompts, store
+from evals import conversation_runner, prompts, store
 from evals.aggregate import INFORMATIONAL_CHECKS, aggregate_run
 from evals.evaluators import BotOutput, CaseInput, evaluate_case
 from evals.judge import JsonLLM
@@ -31,9 +31,16 @@ class RunRequestError(Exception):
         self.status, self.message = status, message
 
 
-def run_name(bot_name: str, now: datetime) -> str:
+# What differs per bot type: the run-name prefix, the judge prompt file and the function that executes the run.
+_PROFILES = {
+    "rag": ("RAG", "judge", None),  # executed by execute_run below
+    "conversational": ("CONV", "judge_conversation", conversation_runner.execute_run),
+}
+
+
+def run_name(bot_name: str, now: datetime, prefix: str = "RAG") -> str:
     compact = re.sub(r"\s+", "", bot_name)
-    return f"RAG_{compact}_{now:%Y%m%d_%H%M%S}"
+    return f"{prefix}_{compact}_{now:%Y%m%d_%H%M%S}"
 
 
 def _case_input(case: dict) -> CaseInput:
@@ -194,17 +201,18 @@ def start_run(pool, settings: Settings, bot_id: str, test_set_id: str, *, backen
         raise RunRequestError(503, "LANGSMITH_API_KEY is not set on the Engine, so runs are disabled.")
     if not settings.openai_api_key:
         raise RunRequestError(503, "OPENAI_API_KEY is not set on the Engine, so runs are disabled.")
-    try:
-        prompts.load("judge")
-    except prompts.PromptError as exc:
-        raise RunRequestError(500, str(exc)) from None
 
     with pool.connection() as conn:
         bot = store.get_bot(conn, int(bot_id))
         if bot is None:
             raise RunRequestError(404, "Bot not found")
-        if bot["bot_type"] != "rag":
-            raise RunRequestError(400, "Only RAG bots can be run for now. Other bot types are coming soon.")
+        if bot["bot_type"] not in _PROFILES:
+            raise RunRequestError(400, "Only RAG and conversational bots can be run for now. Other bot types are coming soon.")
+        prefix, judge_prompt_name, executor = _PROFILES[bot["bot_type"]]
+        try:  # fail up front, not halfway through a run
+            prompts.load(judge_prompt_name)
+        except prompts.PromptError as exc:
+            raise RunRequestError(500, str(exc)) from None
         if not bot["bot_url"]:
             raise RunRequestError(400, "This bot has no endpoint URL yet. Set bots.bot_url first.")
         test_set = store.get_test_set(conn, set_uuid)
@@ -221,7 +229,7 @@ def start_run(pool, settings: Settings, bot_id: str, test_set_id: str, *, backen
         if not definitions:
             raise RunRequestError(500, "No check definitions are configured for this bot type.")
 
-        name = run_name(bot["bot_name"], now())
+        name = run_name(bot["bot_name"], now(), prefix)
         suffix = 2
         while store.run_name_exists(conn, name if suffix == 2 else f"{name}_{suffix - 1}"):
             suffix += 1
@@ -231,8 +239,9 @@ def start_run(pool, settings: Settings, bot_id: str, test_set_id: str, *, backen
 
     args = dict(run_id=run_id, bot=bot, test_set=test_set, definitions=definitions, settings=settings,
                 backend=backend_factory(settings), llm=llm_factory(settings), name=name, post=post)
+    run = executor or execute_run
     if background:
-        threading.Thread(target=execute_run, args=(pool,), kwargs=args, daemon=True, name=f"run-{name}").start()
+        threading.Thread(target=run, args=(pool,), kwargs=args, daemon=True, name=f"run-{name}").start()
     else:
-        execute_run(pool, **args)
+        run(pool, **args)
     return str(run_id), name

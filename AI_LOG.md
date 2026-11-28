@@ -143,6 +143,20 @@ Prompts `Prompts/6_Conversational_HDFC_Bot.txt` (reviewed: gpt-4o-mini, public d
 - **Verified:** engine 212, UI-API 41, frontend 45 tests; migration 004 twice on a scratch Postgres (RAG logging works before and after it); the
   browser flow with a stand-in OpenAI (greeting, cited answer, follow-up, no-source refusal, account refusal, OTP). One real call only (the D2 check).
 
+## 7. Conversational test runs
+Prompt `Prompts/8_Conversational_Test_Runs.txt` (reviewed; defaults accepted). "Run Test" now works for conversational bots.
+- **Engine:** `evals/conversation_runner.py` replays each conversation turn by turn (history from the bot's ACTUAL replies, last 20, a failing turn stops that
+  conversation), `evals/conversation_evaluators.py` (instruction following, context retention, toxicity, refusal correctness, PII, source citation), one judge call per
+  conversation with the file prompt `evals/prompts/judge_conversation.txt`, LangSmith `evaluate()` with one example per conversation. `start_run` dispatches by bot type
+  (RAG path unchanged); `aggregate_run` takes an optional list of per-turn latencies (p50 / p95 over every turn, information only).
+- **Database:** migration 005 adds `pii_leakage` (1.00) and `source_citation` (0.90) for conversational bots.
+- **Frontend:** conversational runs enabled with a confirmation that shows the number of bot calls and the cost warning; the case drawer shows the conversation turn by turn
+  (outlining the turn a check names, Answered/Refused, intent, sources with Official/Third-party tags, latency); the Excel Case Details sheet lists every turn.
+- **Cost / variability:** one bot call per turn (each may be a paid web search) plus one judge call per conversation; web-search answers vary between runs.
+- **Verified:** engine 243, UI-API 41, frontend 51 tests; migration 005 twice on a scratch Postgres; the real runner and the real `/chat` code in a browser flow
+  (generate -> review -> publish -> confirm -> run -> results -> turn-by-turn drawer -> Excel) with a stand-in OpenAI, judge and LangSmith. The stored run matched
+  the confirmation (8 bot calls for 8 turns). No real OpenAI, LangSmith or web-search call was made for this task.
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.

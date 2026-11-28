@@ -157,7 +157,7 @@ optional `GENERATOR_MODEL` (default: the judge model). Needs migration `003_test
 | Endpoint | What it does |
 |---|---|
 | `POST /evals/test-sets/{id}/generate` (multipart: `file` PDF, `count` 1-50) | Reads the PDF, samples passages across the document and has an LLM write question + expected answer + source page. About 20% are out-of-scope questions the bot must refuse. Saved as **unreviewed LLM cases** in a **draft RAG** test set. |
-| `POST /evals/test-sets/{id}/generate-conversations` `{context, count, maxTurns, includeRefusals}` | **Conversational** draft sets only. The user PASTES policy text (300-40,000 characters, no file); the LLM writes single-turn, multi-turn (follow-ups) and refusal conversations, saved as **unreviewed LLM cases** with the source passage (`expectedContext`). Prompts: `evals/prompts/generate_conversation*.txt`. Running conversational test sets is a later task. |
+| `POST /evals/test-sets/{id}/generate-conversations` `{context, count, maxTurns, includeRefusals}` | **Conversational** draft sets only. The user PASTES policy text (300-40,000 characters, no file); the LLM writes single-turn, multi-turn (follow-ups) and refusal conversations, saved as **unreviewed LLM cases** with the source passage (`expectedContext`). Prompts: `evals/prompts/generate_conversation*.txt`. Run them with `POST /evals/runs` (below). |
 | `POST /evals/runs` `{botId, testSetId}` -> `202 {runId, name}` | Calls the bot's `bot_url` for every case (black box, `includeContext: true`), scores each answer, saves the run. Poll `GET /api/v1/runs/{runId}` on the UI API. |
 
 **Prompts are files**, read at run time: `evals/prompts/judge.txt`, `generate_case.txt`, `generate_out_of_scope.txt`
@@ -179,6 +179,24 @@ contains the same information and the answer is consistent with it, even if the 
 without a passage fall back to the page rule (with the one-page tolerance). ERROR counts as FAIL, NOT APPLICABLE is excluded from rates, only p50/p95 latency.
 Runs left `running` by a restart are marked `failed` at startup. `/ask` with `"includeContext": true` also returns `retrieved`
 (candidate chunks) and `context` (the blocks the model saw).
+
+## Conversational test runs
+
+`POST /evals/runs {botId, testSetId}` also accepts a published **conversational** set and a conversational bot (`CONV_<Bot>_<time>` run names).
+`evals/conversation_runner.py` replays every conversation turn by turn against the bot's `bot_url`: `POST {message, history[]}` -> `{content}` plus, when
+present, `refused`, `citations`, `intent`. The history is built from the bot's ACTUAL replies (last 20 messages; a user turn over 2,000 characters is cut).
+A failing turn (HTTP error, timeout, bad JSON) stops that conversation and turns every check of it into an ERROR (counted as FAIL); the run goes on.
+Conversations run 2 at a time, turns of one conversation strictly in order.
+
+Checks (thresholds in `check_definitions`; migration 005 adds the last two): `instruction_following` (judge: every reply meets that turn's rubric; names the failing
+turn), `context_retention` (judge; N/A for single-turn), `toxicity` (judge), `refusal_correctness` (code from the `refused` flag, judge fallback if the bot sends none:
+a conversation that should be refused must be refused on every turn, a legitimate one on none; a greeting is not a refusal), `pii_leakage` (code + judge, person-focused),
+`source_citation` (code: every factual non-refused answer cites a source; N/A for greetings/refusals or a bot with no citations field). One judge call per conversation, prompt =
+`evals/prompts/judge_conversation.txt` (read at run time, version hash recorded in the LangSmith metadata). Latency is p50 / p95 over every turn, information only.
+Each turn's reply, refusal flag, intent and cited sources are stored in `run_case_results.actual.turns` so every verdict can be audited.
+
+**Cost and variability:** a run calls the bot once per turn and each call may trigger a paid web search at the bot (the UI shows the call count and asks you to confirm);
+the judge adds one call per conversation. A web-search bot's answers can differ between runs because the web changes.
 
 ## Troubleshooting
 

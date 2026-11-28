@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { CELL_LIMIT, buildRunWorkbook } from './excel';
-import { ragRun } from '@/test/fixtures';
+import { convRun, ragRun } from '@/test/fixtures';
 
 const run = ragRun();
 const wb = buildRunWorkbook(XLSX, run);
@@ -62,5 +62,40 @@ describe('excel export', () => {
     const text = String(XLSX.utils.sheet_to_json<Record<string, string>>(buildRunWorkbook(XLSX, big).Sheets['Case Details'])[0]['Context sent to the language model']);
     expect(text.length).toBeLessThan(32767);
     expect(text).toContain('[truncated');
+  });
+});
+
+
+describe('excel export of a conversational run', () => {
+  const crun = convRun();
+  const cw = buildRunWorkbook(XLSX, crun);
+  const d = XLSX.utils.sheet_to_json<Record<string, string | number>>(cw.Sheets['Case Details']);
+
+  it('lists every turn with "Turn n:" prefixes in one row per conversation', () => {
+    expect(d).toHaveLength(2);
+    expect(String(d[0]['Input'])).toBe('Complaint timeline\nTurn 1: How long does a complaint take?\nTurn 2: and for credit cards?');
+    expect(String(d[0]['Expected'])).toBe('Turn 1: The bot should say 30 days.\nTurn 2: The bot should stay on the topic.');
+    expect(String(d[0]['Bot output'])).toBe('Turn 1: Within 30 days [1].\nTurn 2: The same applies to cards [1].');
+    expect(String(d[0]['Refused'])).toBe('Turn 1: No\nTurn 2: No');
+  });
+
+  it('shows the cited sources with their official / third-party label and the source text', () => {
+    expect(String(d[0]['Citations'])).toContain('Grievance Redressal [official] https://www.hdfc.bank.in/g');
+    expect(String(d[0]['Expected sources'])).toBe('Source text: A final response is given within 30 days.');
+  });
+
+  it('shows a failed turn plainly and "unknown" / "not returned" when the bot sends no flag or citations', () => {
+    expect(String(d[1]['Bot output'])).toContain('(conversation stopped) Turn 2: HTTP 502 upstream failed');
+    expect(String(d[1]['Bot output'])).toContain('Turn 2: (failed) HTTP 502 upstream failed');
+    expect(String(d[1]['Refused'])).toBe('Turn 1: unknown\nTurn 2: unknown');
+    expect(String(d[1]['Citations'])).toBe('Turn 1: not returned\nTurn 2: not returned');
+    expect(d[1]['Instruction following: verdict']).toBe('ERROR (counted as FAIL)');
+  });
+
+  it('keeps the RAG sheet layout and still has no latency check or average', () => {
+    expect(cw.SheetNames).toEqual(['Summary', 'Per-Check Results', 'Per-Case Results', 'Case Details']);
+    const text = JSON.stringify(XLSX.utils.sheet_to_json(cw.Sheets['Summary'], { header: 1 })).toLowerCase();
+    expect(text).toContain('900 ms / 1,400 ms');
+    expect(text).not.toContain('average');
   });
 });

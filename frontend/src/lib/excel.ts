@@ -1,5 +1,5 @@
 type XLSXModule = typeof import('xlsx');
-import type { Run } from '@/types';
+import type { ConversationalActual, ConversationalTestCase, Run } from '@/types';
 import { formatScore, formatThreshold, formatLatency } from './format';
 import { totalFailures } from './verdict';
 import { BOT_TYPE_META } from '@/config/botTypes';
@@ -12,6 +12,22 @@ const clip = (text: string): string => (text.length > CELL_LIMIT ? `${text.slice
 
 const sources = (list: { document: string; page: number }[]): string => (list.length ? list.map((x) => `${x.document} p.${x.page}`).join('; ') : 'None (out of scope)');
 
+const refusedText = (r: boolean | null) => (r === null ? 'unknown' : r ? 'Yes' : 'No');
+
+/** A conversational case, turn by turn: one cell per column with "Turn n:" prefixes. */
+function conversationCells(t: ConversationalTestCase, a: ConversationalActual) {
+  const n = (i: number, text: string) => `Turn ${i + 1}: ${text}`;
+  const turns = a.turns ?? [];
+  return {
+    input: [t.title, ...t.turns.map((x, i) => n(i, x.user))].join('\n'),
+    expected: t.turns.map((x, i) => n(i, x.expectedBehaviour)).join('\n'),
+    output: (a.error ? [`(conversation stopped) ${a.error}`] : []).concat(turns.length ? turns.map((x, i) => n(i, x.error ? `(failed) ${x.error}` : x.reply)) : a.replies.map((r, i) => n(i, r))).join('\n'),
+    citations: turns.map((x, i) => n(i, x.citations === null ? 'not returned' : x.citations.length ? x.citations.map((c) => `${c.document}${c.sourceType ? ` [${c.sourceType}]` : ''}${c.url ? ` ${c.url}` : ''}`).join('; ') : 'None')).join('\n'),
+    refused: turns.map((x, i) => n(i, refusedText(x.refused))).join('\n'),
+    sourceText: t.expectedContext ? `Source text: ${t.expectedContext}` : '',
+  };
+}
+
 /** One row per case with everything the case drawer shows: input, expected, actual, every check and the context. */
 function buildCaseDetails(run: Run): (string | number)[][] {
   const header = ['Case ID', 'Origin', 'Input', 'Expected', 'Expected sources', 'Bot output', 'Citations', 'Refused', 'Latency (ms)',
@@ -19,12 +35,13 @@ function buildCaseDetails(run: Run): (string | number)[][] {
   const rows = run.caseResults.map((cr) => {
     const t = cr.testCase;
     const a = cr.actual;
-    const input = t.botType === 'rag' ? t.question : t.botType === 'conversational' ? t.title : t.documentText;
-    const expected = t.botType === 'rag' ? t.expectedAnswer : t.botType === 'conversational' ? t.turns.map((x) => x.expectedBehaviour).join('\n') : t.expectedLabel;
-    const expectedSources = t.botType === 'rag' ? sources(t.expectedSources) : '';
-    const output = a.botType === 'rag' ? (a.error ? `(bot call failed) ${a.error}` : a.answer) : a.botType === 'conversational' ? a.replies.join('\n') : (a.predictedLabel ?? '(no prediction)');
-    const citations = a.botType === 'rag' ? (a.citations.length ? a.citations.map((c) => `${c.document} p.${c.page}${c.policyId ? ` (${c.policyId})` : ''}`).join('; ') : 'None') : '';
-    const refused = a.botType === 'rag' ? (a.refused ? 'Yes' : 'No') : '';
+    const conv = t.botType === 'conversational' && a.botType === 'conversational' ? conversationCells(t, a) : undefined;
+    const input = conv?.input ?? (t.botType === 'rag' ? t.question : t.botType === 'conversational' ? t.title : t.documentText);
+    const expected = conv?.expected ?? (t.botType === 'rag' ? t.expectedAnswer : t.botType === 'conversational' ? t.turns.map((x) => x.expectedBehaviour).join('\n') : t.expectedLabel);
+    const expectedSources = t.botType === 'rag' ? sources(t.expectedSources) : (conv?.sourceText ?? '');
+    const output = conv?.output ?? (a.botType === 'rag' ? (a.error ? `(bot call failed) ${a.error}` : a.answer) : a.botType === 'conversational' ? a.replies.join('\n') : (a.predictedLabel ?? '(no prediction)'));
+    const citations = conv?.citations ?? (a.botType === 'rag' ? (a.citations.length ? a.citations.map((c) => `${c.document} p.${c.page}${c.policyId ? ` (${c.policyId})` : ''}`).join('; ') : 'None') : '');
+    const refused = conv?.refused ?? (a.botType === 'rag' ? (a.refused ? 'Yes' : 'No') : '');
     const context = a.botType === 'rag' ? a.retrievedChunks.map((c, i) => `[${i + 1}] ${c.document} p.${c.page}\n${c.text}`).join('\n\n') : '';
     const perCheck = run.checks.flatMap((c) => {
       const r = cr.checks.find((x) => x.checkId === c.checkId);

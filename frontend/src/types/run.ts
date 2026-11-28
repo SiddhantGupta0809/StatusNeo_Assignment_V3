@@ -36,9 +36,29 @@ export interface RagActual {
   /** Set when the bot could not be called at all (every check is then an ERROR). */
   error?: string;
 }
+/** One bot call inside a conversation. */
+export interface ConversationTurnResult {
+  user: string;
+  /** The rubric for this turn. */
+  expected: string;
+  reply: string;
+  /** `null` when the bot returns no refusal flag. */
+  refused: boolean | null;
+  intent?: string | null;
+  /** `null` when the bot returns no citations field. */
+  citations: { document: string; url?: string | null; sourceType?: 'official' | 'third_party'; page?: number }[] | null;
+  latencyMs: number;
+  /** Set when this call failed: the conversation stopped here. */
+  error?: string;
+  /** The user message was longer than the bot accepts and was cut. */
+  truncated?: boolean;
+}
 export interface ConversationalActual {
   botType: 'conversational';
   replies: string[];
+  /** Per-turn detail (reply, refused, intent, sources, latency): what each verdict can be audited against. */
+  turns?: ConversationTurnResult[];
+  error?: string;
 }
 export interface ClassifierActual {
   botType: 'classifier';

@@ -42,10 +42,11 @@ def build_check_result(d: dict, actual: float | None, counts: dict) -> dict:
             "unit": d["unit"], "actual": None if actual is None else round(actual * 1000) / 1000, "status": status, "counts": counts}
 
 
-def aggregate_run(definitions: list[dict], case_results: list[dict]) -> dict:
+def aggregate_run(definitions: list[dict], case_results: list[dict], latencies: list[float] | None = None) -> dict:
     """`definitions`: check_definitions rows (check_id, label, comparator, threshold, unit) in order.
     `case_results`: [{latencyMs, checks: [{checkId, verdict, ...}]}]. Returns the run-level fields."""
-    latencies = [c["latencyMs"] for c in case_results]
+    # information only. Default: one value per case; a multi-turn run passes one value per bot call (turn)
+    latencies = [c["latencyMs"] for c in case_results] if latencies is None else latencies
     latency = {"p50": percentile(latencies, 50), "p95": percentile(latencies, 95)}  # information only: no average, no verdict
     checks = []
     for d in (d for d in definitions if d["check_id"] not in INFORMATIONAL_CHECKS):

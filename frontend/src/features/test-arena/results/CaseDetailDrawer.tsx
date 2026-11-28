@@ -39,7 +39,7 @@ export function CaseDetailDrawer({ caseResult, checks, focusCheckId, onFocusChec
           </section>
 
           {t?.botType === 'rag' && a?.botType === 'rag' && <RagCaseDetail testCase={t} actual={a} highlight={highlight} />}
-          {t?.botType === 'conversational' && a?.botType === 'conversational' && <ConversationalCaseDetail testCase={t} actual={a} highlight={highlight} />}
+          {t?.botType === 'conversational' && a?.botType === 'conversational' && <ConversationalCaseDetail testCase={t} actual={a} highlight={highlight} focusLabel={focus.evidence.label} />}
           {t?.botType === 'classifier' && a?.botType === 'classifier' && <ClassifierCaseDetail testCase={t} actual={a} />}
 
           <section>

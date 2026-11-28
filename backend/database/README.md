@@ -48,6 +48,11 @@ select tablename, rowsecurity from pg_tables where schemaname = 'public' order b
 - Functions/stored procedures live in the migration that owns them (`set_bot_registry_updated_at`
   in `001`, the search functions in `000`).
 
+## 005_conversation_checks.sql (conversational test runs)
+
+Run after 003. Adds the conversational checks `pii_leakage` (1.00) and `source_citation` (0.90) to `check_definitions`. Idempotent.
+Verify: `select check_id from check_definitions c join bot_types t using (bot_type_id) where t.code = 'conversational';` (7 rows; `latency_p95` is ignored).
+
 ## 004_conversational_bot.sql (conversational web-search bot)
 
 Run after 002. Makes `query_logs.kb_id` optional (a web-search bot has no knowledge base), adds `query_logs.web_sources` (jsonb: the web sources an
