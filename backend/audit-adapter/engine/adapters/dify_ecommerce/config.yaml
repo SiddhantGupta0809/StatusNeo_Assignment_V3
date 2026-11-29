@@ -1,0 +1,70 @@
+# Dify Cloud (or self-hosted) CHATBOT app, blocking mode. Verified against Dify's "Send Chat Message" API reference and two real replies.
+# To use: copy this folder to adapters/<slug>/ (the folder name MUST equal `slug`), set the two environment variables, and run
+#   python -m scripts.try_upstream <slug> "a question" --send
+# Dify settings that matter: the app must be PUBLISHED, the Chatbot app type (Agent apps stream only), and "Citations and Attributions" ON
+# (otherwise Dify sends no passages and the audit gets no evidence).
+slug: dify_ecommerce
+display_name: Dify chatbot
+
+upstream:
+  url: "{{env.DIFY_BASE_URL}}/chat-messages"        # Dify Cloud: https://api.dify.ai/v1 (set in the environment, never here)
+  method: POST
+  auth:
+    header: Authorization
+    value: "Bearer {{env.DIFY_API_KEY}}"             # the APP key (starts with app-). Never written into this file.
+  body:
+    query: "{{message}}"
+    inputs: {}
+    user: audit-app                                  # required by Dify; conversations are visible only to the same user value
+    response_mode: blocking
+    conversation_id: ""                              # empty = a NEW conversation for every question (audit runs are single-turn)
+  timeout_s: 55
+  retry:                                             # Dify answers 429 when too many requests hit an app at once (the audit sends 4 in parallel)
+    statuses: [429, 503]
+    attempts: 3
+    backoff_s: 1.0
+  error_code_path: code                              # Dify errors look like {"code": "provider_quota_exceeded", ...}: only the code is shown
+
+# Dify keeps the conversation itself and takes no history array: nothing in `upstream` uses {{history}}, so the audit's history is ignored.
+# Audit test runs send no history, so this is exact for runs; Playground follow-up questions lose their context through this adapter.
+
+response:
+  content: answer
+  # Dify has no "refused" flag. The phrase below is what YOUR Dify app says when the answer is not in its knowledge base:
+  # keep it in step with the app's instructions (a different wording = a failed refusal check, not an adapter bug).
+  refusal:
+    # Dify words its refusals differently from one call to the next ("...I don't have that information", "...I don't have information on X",
+    # "...I can't provide X"), so the opening is matched loosely. The robust fix is in the Dify app: tell it to reply with ONE fixed sentence.
+    - starts_with:
+        - "I'm sorry, but I don't"
+        - "I'm sorry, but I can't"
+        - "I'm sorry, but I cannot"
+        - "I'm sorry, but I am unable"
+        - "I'm sorry, but I'm unable"
+    # - min_best_score: 0.4      # OPTIONAL, off by default: refuse when the best passage score is below this. Two samples are not evidence for a number.
+    # NOTE: do NOT use `empty: metadata.retriever_resources` for Dify: it lists low-score passages even for off-topic questions.
+  evidence_list: metadata.retriever_resources      # the passages Dify attached (only those it used, not a deeper candidate list)
+  citations:                                       # Dify does not say WHICH passages the answer used, so every attached passage is listed
+    fields:
+      document: document_name
+      page: page                                   # a `page` key exists in Dify's reply but is null in the real replies seen so far
+      chunkId: position                            # Dify's segment_id is a UUID; the audit needs an integer: use the passage's rank in THIS reply
+      score: score
+  retrieved:
+    fields:
+      chunkId: position
+      page: page
+      similarity: score
+      text: content                                # passed through exactly as Dify sends it
+  context:
+    fields:
+      chunkId: position
+      document: document_name
+      page: page
+      text: content
+
+  # OPT-IN HEURISTIC (leave commented unless you compare results with and without it): Dify gives no page numbers, but a passage sometimes
+  # contains the PDF's footer "Page 12 of 40". This takes group 1 of the first match as the page when `page` is empty. Unreliable by nature.
+  # page_from_text:
+  #   regex: 'Page (\d+) of \d+'
+  #   text_path: content

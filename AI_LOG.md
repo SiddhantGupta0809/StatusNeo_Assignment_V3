@@ -210,6 +210,17 @@ still is, and two unanswerable questions (stock options, paternity leave) are st
 - **To add another bot later:** copy `engine/templates/bot` to `engine/rag/<slug>/`, add the PDF, dry-run, ingest, commit and push, run `check_contract`, then insert a `bots` row.
 - **Not yet done:** a published RAG test set and a Test Arena run against this bot.
 
+## 11. Audit adapter (prompt 12)
+- A new project `backend/audit-adapter/` (own README, CLAUDE.md, AI_LOG.md; deployable from `backend/audit-adapter/engine`): a config-driven connector that serves THIS app's RAG bot contract (`POST /rag/{slug}/ask` with `includeContext`) in front of ANY third-party or in-house
+  RAG chatbot. One folder per target (`engine/adapters/<slug>/config.yaml`, optional `hook.py`); register it here with one `bots` row, no audit-app change.
+- Examples: `dify_chatbot` (first real target; built from Dify's API reference and two real replies kept as fixtures), `generic_json`, `with_chunks`, `chat_completions_style`, `hook_example`; tools `scripts/try_upstream.py` and `scripts/check_contract.py`.
+- **Verified:** 177 tests; `check_contract` 11/11 for three adapters over real HTTP; then this app's own Engine and UI API on a scratch database with three `bots` rows and a 4-case RAG test set run through the real runner (judged checks with the stand-in judge; targets are fakes):
+  full evidence CERTIFIED (32 pass / 0 fail / 8 N/A, all 10 checks computed); citations-with-pages-only NOT CERTIFIED (20 / 3 / 17: `retrieval_recall` FAILS on all 3 answerable cases and context precision, recall and MRR are NOT APPLICABLE); Dify-style ~105-character passages without pages CERTIFIED
+  (32 / 0 / 8, `context_recall` 0.897, `citation_accuracy` passed through the context text).
+- **Finding about this app's scoring:** a bot that exposes less evidence can be NOT CERTIFIED only for that reason (`retrieval_recall` fails when no chunk text is returned; `citation_accuracy` needs pages or context text). Treating missing evidence as NOT APPLICABLE would be a separate decision (follow-up a in `Prompts/12_Audit_Adapter.txt`).
+- **Finding about the real Dify app:** its retrieved passages are about 100 characters (the knowledge base's chunk size, not API truncation), so expect low retrieval and faithfulness scores until the Dify knowledge base is re-indexed with larger chunks.
+- Pending from the human: the first live check against the real Dify app (their key stays in their own shell), deploy, and the real `bots` row (README of the adapter, "Add a target bot in 6 steps").
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.

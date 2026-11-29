@@ -1,0 +1,163 @@
+# ROLE
+You are a senior backend engineer (Python/FastAPI, API integration, test design) who builds small, config-driven, well-tested services that translate between two HTTP contracts without bending either one.
+You read the existing code before you write, you never invent data, and you keep secrets out of code and git.
+
+# CONTEXT
+The **AI Audit App** (`/Users/siddhantgupta/Documents/StatusNeo/V3`, read `CLAUDE.md` first) tests a RAG chatbot as a BLACK BOX by calling one URL. A sibling project, `/Users/siddhantgupta/Documents/StatusNeo/rag-service`,
+already serves exactly the contract the audit app expects (see its `README.md`, "The API contract", `engine/app/routers/rag.py` and `engine/scripts/check_contract.py`). Registering such a bot is one `insert into public.bots` row.
+
+**New requirement:** a reusable **adapter** (project location: `V3/backend/audit-adapter/`) ("connector") that lets ANY third-party or in-house RAG chatbot, with its own request and response format, appear to the audit app as a bot that speaks the audit contract.
+Per bot, only a small config (and, rarely, a small hook) changes. The audit app and the target bot are NOT modified.
+
+```
+Audit app --POST /rag/<slug>/ask (audit contract)--> ADAPTER --(the bot's own request)--> target RAG bot
+          <-- {content, refused, citations, retrieved, context, latencyMs} --      <--(the bot's own response)--
+```
+
+# THE AUDIT CONTRACT (the adapter must serve exactly this; it is what the audit reads)
+`POST /rag/<slug>/ask`, JSON, camelCase. Request: `{ "message": 1..2000 chars, "history": [{"role": "user"|"assistant", "content": <=4000 chars}] (<=20 turns), "includeContext": bool }`.
+Response 200: `{ content: str, citations: [{document, page, policyId, section, chunkId, score}], latencyMs: int, refused: bool, queryId: str|null,
+  retrieved?: [{chunkId, page, pageEnd, similarity, sectionPath, text}], context?: [{n, chunkId, document, page, policyId, section, text}] }`.
+`retrieved` and `context` are returned only when `includeContext` is true AND the target actually exposes them. Errors are JSON `{"detail": str}` (404 unknown adapter slug, 422 invalid input, 502 target failure or bad reply,
+503 not configured). Also `GET /health` and `GET /rag/<slug>/info`. CORS from `ALLOWED_ORIGINS` (the audit Playground calls the bot from the browser). Read the audit app's own use of these fields before you start:
+`backend/engine-bots/evals/runner.py` (`call_bot`) and `evals/evaluators.py`.
+
+## What the audit does when evidence is missing (VERIFIED in the code; the README must say it)
+- `retrieved` absent (not a list): the three retrieval metrics (context precision, context recall, MRR) are NOT APPLICABLE ("the bot does not return its retrieved chunks"). An EMPTY list is NOT the same: it means retrieval ran and found nothing.
+- `retrieval_recall` has no such escape: with no `retrieved` and no `context` text it FAILS ("none of the 0 retrieved chunks ..."). `citation_accuracy` passes only if a citation's `page` is near the expected page, or a cited `chunkId`
+  resolves to a `context` block with the expected text; citations without pages and no context FAIL. `faithfulness` is judged against `context`; with no context the judge has nothing to support claims. `refusal_correctness` reads `refused`
+  (a missing flag counts as false), so a wrong refusal rule gives wrong verdicts.
+- Therefore: the adapter must NEVER fabricate `retrieved`, `context` or `citations`. If the target does not expose something, the adapter omits it (or returns an empty citations list) and the README documents which audit checks will then be
+  not applicable or will fail. Changing the audit app to treat missing evidence as NOT APPLICABLE is a separate decision (listed under "Follow-ups"), not part of this task.
+
+# FIRST REAL TARGET: Dify Cloud chatbot (the reviewer has a Dify app, its endpoint and an API key; the key is NEVER given to the agent)
+Verified against Dify's API reference (docs.dify.ai, "Send Chat Message") on 29 Nov 2026; the human's two real replies (see Inputs) override anything here if they differ.
+- **Call:** `POST {DIFY_BASE_URL}/chat-messages` (Dify Cloud: `https://api.dify.ai/v1`; self-hosted differs), header `Authorization: Bearer {{env.DIFY_API_KEY}}`, body
+  `{"query": <message>, "inputs": {}, "user": "audit-app", "response_mode": "blocking", "conversation_id": ""}`. `query`, `inputs` and `user` are required; an empty/omitted `conversation_id` starts a NEW conversation; blocking is the default.
+  Only Chatbot / Chatflow apps support blocking (Agent apps stream only: out of scope, rejected with a clear message).
+- **Reply used (the human's REAL reply, 29 Nov 2026, Chatbot app, blocking, answerable question):** `event: "message"`, `answer` (string; for example "You have 15 calendar days to return clothes or shoes."), `conversation_id`, `message_id`, and
+  `metadata.retriever_resources[]` with 3 passages (positions 1 to 3, scores 0.78, 0.62, 0.50, `retriever_from: "api"`). Each passage has `document_name` ("Ecommerce_Policy_Handbook_v1.0.pdf"), `document_id`, `dataset_id`, `segment_id` (UUID), `score`, `content`, and a `page` KEY that is present but NULL.
+  In this reply `segment_position`, `word_count`, `hit_count`, `index_node_hash`, `doc_metadata`, `title` and `summary` are all null: the only usable rank is `position`. `metadata.usage.latency` was 4.9 s (seconds), so a 40-case run at concurrency 4 takes minutes, not seconds.
+- **FINDING (corrected after the second real reply): the Dify knowledge base is chunked VERY SMALL (about 100 characters per chunk); the API does not truncate the text.** Evidence: the off-topic reply's passages are "specification you provided.", "email." and "and packaging." (the TAILS of sentences: truncating a
+  longer string can only cut the end, never produce a tail), and the answerable reply's passages are ~100 to 110 characters that begin and end mid-sentence ("... within 15 calendar days of the Delivery"; "... within 15 calendar"). The likely cause is the Dify knowledge base's chunk settings (a tiny "maximum chunk length"); the human can confirm
+  in Dify (Knowledge -> the document -> its chunks / settings). I first suspected response truncation and recorded it here as a finding; the second reply disproves it. The adapter therefore passes each passage's `content` through UNCHANGED and never pads, joins or reconstructs text.
+  **Consequence for the audit (a true property of that Dify setup, not an adapter defect):** expected passages are hundreds of characters but each retrieved chunk holds a fragment, so the text-overlap checks (`retrieval_recall`, context recall) and the context the judge sees (`faithfulness`) will under-score the bot. State this in the README and in the run notes.
+  **Recommended on the Dify side:** re-index the knowledge base with a larger maximum chunk length (Dify's default is much larger than 100 characters) or Parent-child mode, then re-run the audit and compare: that comparison is exactly what the audit is for. Dify's Knowledge API "Get Chunk" enrichment was considered and is OUT OF SCOPE (the human declined a Knowledge API key, and it would return the same small chunk anyway).
+- **Mapping to the audit contract (declarative; no hook needed):**
+  `content <- answer`; `citations[i] = {document: document_name, page: <resource.page, which is null in the real reply>, policyId: null, section: null, chunkId: position, score}`;
+  `retrieved[i] = {chunkId: position, page: <resource.page>, pageEnd: <resource.page>, similarity: score, sectionPath: null, text: content}`;
+  `context[i] = {n: i+1, chunkId: position, document: document_name, page: <resource.page>, policyId: null, section: null, text: content}`, all from the same list, in Dify's order.
+  `chunkId` must be an integer and Dify's `segment_id` is a UUID, so the rule is: use Dify's `position` (the passage's rank in THIS reply). It is a stable per-reply handle that makes a citation resolve to its context block; it is not a database id and the README says so.
+  `retrieved` is only the passages Dify actually used (its top-k), not a deeper candidate list, so retrieval metrics are computed on that shorter list. If `retriever_resources` is absent (Citations feature off), `retrieved`/`context` are omitted, not faked.
+- **Page numbers:** Dify's `page` key exists but is null in the real reply (it may be filled for some data sources; map it, do not assume it). Default: whatever `page` holds, so null here (documented effect: `citation_accuracy` then passes only through the audit's same-text rule, which needs the context block to contain the expected passage; `retrieval_recall` and the retrieval metrics use the text too).
+  Provide an OPT-IN, clearly marked HEURISTIC `page_from_text: {regex: 'Page (\\d+) of \\d+'}` (first match in the passage text; null if none) so the reviewer can compare both settings in the end-to-end run and report the difference. Never on by default.
+- **Refusal (from the two real replies):** Dify has no refusal flag, and `retriever_resources` is NOT empty for an off-topic question (the off-topic reply still lists 3 low-score passages, scores 0.32, 0.29 and 0.23, against 0.78 / 0.62 / 0.50 for the answerable one). So the `empty` rule does NOT work for Dify and must not be enabled for it.
+  The off-topic answer was exactly: "I'm sorry, but I don't have that information." The default rule is therefore PHRASE-based: the answer, normalised (case-insensitive, curly and straight apostrophes treated alike, leading spaces ignored), starts with one of the configured phrases; the shipped config lists `I'm sorry, but I don't have that information.` and `I don't have that information` as examples, and the README says
+  the phrase comes from the Dify app's own instructions, so the reviewer must keep the two in step (and a different wording means a failed refusal check, not an adapter bug). An OPTIONAL `min_best_score` rule (refused when the best passage score is below a cutoff) ships DISABLED: two samples are not evidence for a threshold; the README shows how to tune it from real runs.
+  Keep the generic rule types (`empty`, score cutoff, field equals) in D6 for other targets.
+  **Citations on a refusal:** Dify attaches passages even when it refuses, but the audit contract (and `check_contract`) says a refusal carries NO citations. So when the refusal rule fires the adapter returns `citations: []` and still returns `retrieved`/`context` (evidence of what Dify looked at). Dify also does not say which passages the answer used, so on an answer `citations` lists all passages Dify attached (that is what Dify itself shows as the answer's citations); the README states this.
+- **History:** Dify keeps conversations server-side and takes no history array. Audit RAG runs send `history: []`, so `history: ignore` with a fresh conversation per call is exact for runs; Playground follow-up questions therefore lose context through this adapter (documented limitation). Do not build history replay.
+- **Errors and limits:** Dify answers 429 `too_many_requests` when too many concurrent requests hit an app (the audit runs 4 in parallel) and 400 codes such as `provider_quota_exceeded`, `provider_not_initialize`, `app_unavailable`, `not_chat_app`; 401 `unauthorized`. Add to D9 a configurable retry for 429/503 (default 3 attempts, 1 s then 2 s backoff, always inside the 55 s budget)
+  and an optional `error_code_path` (for Dify: `code`) so a 502's detail can say "dify: provider_quota_exceeded" (the code only, never the body or message text). Free Sandbox quotas are limited: a long run can exhaust them; say so in the README and do not state numbers you have not verified.
+- **Deliverables for this target:** `engine/adapters/_examples/dify_chatbot/config.yaml` (fully commented, with the phrase and `min_best_score` refusal options and both page settings), a faithful MOCK Dify server for tests built from the response schema above, and two golden fixtures from the human's REAL replies (both supplied; save them as `tests/fixtures/dify_answerable.json` and `tests/fixtures/dify_off_topic.json` exactly as received: they contain identifiers but no credentials). Tests must assert that each passage's `content` is passed through character for character (including the mid-sentence fragments), that the two refusal phrase variants are detected (curly and straight apostrophe) and that an answerable reply is not flagged as a refusal.
+  The real calls are a HUMAN step because the agent never sees any key: the human exports `DIFY_API_KEY` in their own shell and runs `scripts/try_upstream.py dify_chatbot "..."` and `check_contract`; the agent's build, tests and audit-app run use the mock plus the golden fixtures. Report exactly which of these were and were not exercised.
+
+# DECISIONS (defaults; the reviewer may edit before development starts)
+D1. **Location and shape:** a NEW project INSIDE the V3 repo at `V3/backend/audit-adapter/` next to `UI-API` and `engine-bots` (the reviewer asked for it under V3; own folder, venv, README, `CLAUDE.md`, `AI_LOG.md`, no code imported from the other services). ONE FastAPI service; ONE folder per target bot under `engine/adapters/<slug>/`
+    (`config.yaml`, optional `hook.py`). The slug is the folder name and the URL segment, exactly like the rag-service. Layout mirrors the rag-service (`engine/app`, `engine/core`, `engine/adapters`, `engine/scripts`, `engine/tests`, `railway.json`).
+D2. **No code imported from, or shared with, the audit app's services or the rag-service (the folder lives under V3 but is a separate deployable).** Copy what is useful (the `check_contract` script, error-handler pattern, CORS and health patterns) and trim it. No database: the adapter is stateless.
+D3. **Declarative mapping first, hook as an escape hatch.** Config describes the upstream call and the response mapping; `hook.py` (optional, loaded from the repository only, never from the network or request data) can override request building and/or response parsing
+    when a target does not fit the declarative mapping.
+D4. **A tiny, safe path language** (no `eval`, no external JSONPath dependency unless justified): dotted keys, array index `a.b[0].c`, wildcard `items[*].title`, and a fallback list `["answer", "data.text"]` (first that exists). Templating for requests: `{{message}}`,
+    `{{history}}` (JSON list), `{{history_text}}` (plain transcript), `{{session_id}}`, `{{env.NAME}}` (environment variable, for secrets). A missing variable is a config error at load time, never a silent empty string.
+D5. **Credentials** only from environment variables named in the config (for example `auth: {header: "Authorization", value: "Bearer {{env.TARGET_API_KEY}}"}`); never written into config files, logs or error messages.
+D6. **`refused` rules (config `refusal:`)**: one or more of: a response field equals/is truthy (`path`, `equals`), the answer matches a regex or starts with a phrase, the best retrieved similarity is below a cutoff, a list at a path is empty or missing (`empty`), or `none` (always false, documented as unsafe for refusal checks). Rules combine with OR. The chosen rule is shown in `/info`.
+D7. **History translation:** config says how to send the audit's `history` (rename roles, last N turns, as a list, as text, or `ignore` for single-turn targets). Stateful targets (conversation/session ids): optional `session:` block (`mode: per_request` creates a fresh session
+    with a first call and sends the history as turns, or `mode: none`). Keep it simple; anything stranger is a hook.
+D8. **Evidence mapping (all optional):** `citations`, `retrieved`, `context` each map a list in the target response to the audit item shape with per-field renames, constants and defaults. Missing optional fields become null; a list that is mapped but absent in a given response becomes
+    omitted/empty as described above. Numeric fields are coerced (`"12"` to 12) or rejected with a clear 502 detail; the adapter never guesses.
+D9. **Errors and limits:** upstream timeout 55 s (the audit waits 60 s); upstream 4xx/5xx, timeout, non-JSON or a reply missing the mapped `content` -> 502 JSON `{"detail": "..."}` with the target's status but NOT its body or headers. Same input limits as the audit contract.
+    Optional per-adapter `retry` (statuses such as 429/503, attempts, backoff) and `error_code_path` as in the Dify section; the retries stay inside the 55 s budget. Streaming (SSE) targets are out of scope: a hook may collect a stream, otherwise the config is rejected with a clear message.
+D10. **Security posture (documented, not hidden):** the adapter endpoint is unauthenticated because the audit app cannot send a key, and it holds the target's credentials. Mitigations to build: an in-memory per-IP rate limit (configurable), request-size limits, no request/response content in logs
+    (only slug, status, latency), `ALLOWED_ORIGINS` allow-list, and a README warning to use an unguessable slug and to give the target a key with the least privilege. An optional `ADAPTER_SHARED_SECRET` header check may be added ONLY if disabled by default and clearly marked as
+    unusable by the audit app today.
+D11. **Observability:** `/health` (never calls the targets), `/info` per adapter (display name, the mapping summary, refusal rule, which evidence fields are mapped, which audit checks this implies). No databases, no content logs.
+
+# MINIMAL-CHANGE MAP
+New project only. Nothing in `V3` or `rag-service` changes except (at the end) an entry in `V3/AI_LOG.md` and a section in `V3/CLAUDE.md` ("External bots"), and this prompt file.
+
+# TASK
+
+## Part 1: Scaffold
+Create `audit-adapter/` with the layout in D1, `requirements.txt` (fastapi, uvicorn, httpx, pydantic, pydantic-settings, PyYAML, pytest), `.env.example` (`ALLOWED_ORIGINS`, `PORT`, `RATE_LIMIT_PER_MINUTE`, and a commented example of target secrets), `.gitignore`, `railway.json`
+(start command and `/health` check as in the rag-service). Venv, install, run the tests.
+
+## Part 2: The mapping engine (`core/`, pure functions where possible)
+- `paths.py`: the path language (D4) with get/first-of/wildcard, clear errors that name the path; tests for every form.
+- `templating.py`: request templates with the variables in D4; JSON-aware (a `{{history}}` inside a JSON body inserts a list, not a string); missing variables fail at load time.
+- `config.py`: strict models (`extra="forbid"`: a typo fails the deploy) for `upstream` (url, method, timeout, auth, headers, body template, query params), `history`, `session`, `response` (`content`, `refusal`, `citations`, `retrieved`, `context`), `info`. Slug must equal the folder name; env variables referenced must exist at startup (clear message, no values).
+- `mapper.py`: builds the upstream request from `(message, history)` and normalises the upstream reply to the audit response (D6, D8), including coercions, defaults and the evidence rules in "What the audit does when evidence is missing".
+- `client.py`: the upstream HTTP call (httpx, timeout, status handling per D9, injectable transport for tests).
+- `hooks.py`: optional `hook.py` per adapter with documented functions (`build_request(message, history, ctx) -> dict` and/or `parse_response(body, ctx) -> dict`); loaded only from `engine/adapters/<slug>/`; failures become 502 with a short message.
+
+## Part 3: The service (`app/`)
+`POST /rag/{slug}/ask`, `GET /rag/{slug}/info`, `GET /health`, CORS, validation and clean JSON errors exactly as in D9 and the contract, rate limit (D10), request-id-free logging of status and latency only. Adapters discovered from `engine/adapters/*/config.yaml`; an invalid one fails the deploy
+with a clear message. `latencyMs` is the adapter's own end-to-end time including the upstream call.
+
+## Part 4: Example adapters (templates the reviewer copies and edits)
+Ship `engine/adapters/_examples/` (NOT discovered as live adapters) with fully commented configs, each tested against a mock upstream. The FIRST and primary one is `dify_chatbot` (see "First real target"). Then:
+1. `generic_json`: `POST {query, chat_history}` -> `{answer, sources: [{title, page_no, score}]}` (citations only; no chunks: shows which checks degrade).
+2. `with_chunks`: a target that also returns its retrieved chunks and similarity scores (full evidence: all retrieval metrics work); includes a refusal rule based on a flag and on a similarity cutoff.
+3. `chat_completions_style`: an OpenAI-style `choices[0].message.content` target with retrieved passages in a side field, auth from an env var, history sent as `messages`.
+4. `hook_example`: a target needing a hook (for example a two-step session or a result that must be reshaped) to show the escape hatch.
+Plus `engine/templates/adapter/` (an annotated blank config and a hook skeleton) and a README table: "target exposes X -> audit checks that work / become N/A / fail".
+
+## Part 5: Verification tooling
+`scripts/check_contract.py` (copy from the rag-service and keep it self-contained) so every adapter can be verified as the audit calls it; plus `scripts/try_upstream.py <slug> "question"` that prints the upstream request that WOULD be sent and the raw reply mapping (with secrets masked),
+so a new mapping can be debugged without the audit app.
+
+## Part 6: Tests (pytest, no network, no keys)
+Paths and templating (every form, every error); config validation (typos, missing env, slug mismatch, invalid regex); request building for each history mode; response normalisation (all evidence present, citations only, nothing but content, wrong types, missing content, empty lists vs absent);
+every refusal rule and their OR combination; upstream failures (4xx, 5xx, timeout, non-JSON, wrong shape) -> clean 502 without leaking the target's body or any secret; rate limit; input limits; CORS; hooks (loaded, failing, not loadable from outside the adapter folder);
+the contract: each example adapter, run in-process against its mock upstream, passes `check_contract`'s checks; `/info` content. A REAL end-to-end run (not mocked at the HTTP level): start small mock upstream servers of different shapes, start the adapter, run `check_contract` against it over HTTP,
+then register the adapter in a scratch copy of the audit app's database (see how `rag-service` was proven: scratch Postgres via Docker, the audit Engine and UI API started locally, ONE `bots` row, a small RAG test set published and run through the real runner with the audit's stand-in judge and eval backend)
+and report which checks were computed, which were NOT APPLICABLE and which failed for the citations-only target versus the full-evidence target. State every number; do not invent results.
+
+## Part 7: Docs
+`README.md` (what it is, architecture, how to add a target in 6 steps, the mapping reference with every key, the path and template language, refusal rules, history modes, the evidence table from Part 4, hooks, security posture and mitigations, deploy on Railway, how to register in the audit app,
+how to verify with `check_contract` and `try_upstream`, limits), `CLAUDE.md` for the new project, `AI_LOG.md`.
+
+# INPUTS NEEDED FROM THE HUMAN (ask at the start of the build if missing; never invent)
+Already decided: the first real target is a Dify Cloud chatbot app (the reviewer has the endpoint and key; the key goes only into the human's own environment). RECEIVED: both real replies (answerable and off-topic), the refusal wording ("I'm sorry, but I don't have that information."), and the decision NOT to use Knowledge API enrichment. Nothing further is needed for Dify.
+Generic list for any further bot:
+For each real chatbot you want to connect first: (1) one real request and one real response, redacted (JSON); (2) how it authenticates (header name, kind of key) and which environment variable should hold it; (3) whether it returns its sources and/or the retrieved chunks, and whether sources carry page numbers;
+(4) how it signals "I don't know" (a flag, a phrase, a score); (5) whether it is stateless or uses sessions, and whether it streams. Without the two Dify replies the build still ships `dify_chatbot` from the documented schema and says that its golden fixtures are synthetic.
+
+# SPECIAL INSTRUCTIONS
+1. Minimal and modular: pure functions for mapping, thin I/O, no dead code. No `eval`, no `exec`, no dynamic imports from request data; hooks are repository files only.
+2. No secrets in code, config files, logs, error messages or git. Parameterised handling of every external value; validate all input; limit sizes.
+3. The audit contract is fixed. If anything here conflicts with the code or a library's documentation, prefer the documentation for API details and the code's conventions for style, and say so.
+4. Never fabricate evidence. Report honestly what was verified and what was not (for example: no real third-party chatbot was called unless the human supplied one).
+
+# SCOPE BOUNDARY
+No changes to the audit app or the rag-service. No database, no UI, no authentication on the adapter's own endpoint (D10), no streaming support beyond a hook, no deployment performed by the agent, no automatic discovery of a target's schema, no LLM involvement.
+
+# EXPECTED OUTPUT
+1. The `audit-adapter/` project (Parts 1 to 7), tests green, the real end-to-end output, and the evidence table filled with the numbers from the run.
+2. A short summary: files created, decisions and deviations, what was verified, the manual steps left.
+
+# FOLLOW-UPS (not in scope; raise with the reviewer at the end)
+a. The audit app could treat missing evidence as NOT APPLICABLE for `retrieval_recall` (and citation accuracy without pages) instead of FAIL, so that bots that expose less are not unfairly penalised. This changes verdicts and needs a decision.
+b. An optional shared-secret header in the audit app's bot calls would let adapters (and bots) be protected.
+c. A UI form to test an adapter mapping interactively.
+
+# ============================================================
+# APPENDIX: MANUAL STEPS (for the human, not the agent)
+# ============================================================
+1. Create `engine/adapters/<slug>/` from `engine/templates/adapter/` (or an `_examples` config), fill the mapping from your bot's real request/response; put target secrets in `engine/.env` (local) and Railway variables (never in git).
+2. `python scripts/try_upstream.py <slug> "a question"` until the mapped request and reply look right; then run the service and `python -m scripts.check_contract http://localhost:8003 <slug> --question "..." --origin <audit frontend origin>`.
+3. Commit and push (including `engine/adapters/<slug>/`), deploy on Railway with root directory `engine/`, set the variables (`ALLOWED_ORIGINS` = the audit frontend's Vercel origin, plus the target's secret variables), check `/health` and `check_contract` against the Railway URL.
+4. In the audit app's Supabase SQL editor:
+   insert into public.bots (bot_type_id, bot_name, description, bot_url)
+   select t.bot_type_id, '<Name>_Rag_bot', '<one line>', 'https://<adapter-url>/rag/<slug>/ask' from public.bot_types t where t.code = 'rag' on conflict (bot_name) do nothing;
+5. In the audit app: Playground -> RAG -> the bot; Test Arena -> RAG test set -> publish -> run. Read the adapter's `/info` to know which checks to expect as N/A.

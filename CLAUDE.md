@@ -19,6 +19,7 @@ frontend/                  React 18 + TypeScript + Vite + Tailwind (Vercel). Exp
 backend/UI-API/            FastAPI + SQLAlchemy: registry, test sets, run/report reads (Railway)
 backend/engine-bots/       FastAPI: serves bots, runs audits, generates cases (Railway)
   app/ core/ evals/ evals/tabular/ rag/ conversational/ classifiers/ ml_datasets/ scripts/ tests/
+backend/audit-adapter/     config-driven connector: any RAG chatbot -> this app's bot contract (own README, CLAUDE.md; deploy root engine/)
 backend/database/          migrations 000..007 (run by hand in the Supabase SQL editor) + README
 Prompts/                   numbered prompt files (1..10) that specified each piece of work
 AI_LOG.md                  change log, deviations, open items (update it after every piece of work)
@@ -105,6 +106,8 @@ Latest real results (sex + race declared, shifted batch): logreg AUC 0.903 [0.89
 - **Standalone RAG service** (`../rag-service`, own repo, own Supabase database, Railway root `engine/`): `https://rag-service-production-fe7a59c2.up.railway.app`, bot `ecommerce_policy`
   (Kartova customer policy handbook). Registered here by a `bots` row whose `bot_url` ends in `/rag/ecommerce_policy/ask`. Its `/ask` contract (with `includeContext`) is what this app's RAG runner and Playground rely on;
   verify any such service with its `python -m scripts.check_contract <url> <slug> --question "..." --origin <audit frontend origin>`. To add a bot: see `rag-service/README.md`, then insert a `bots` row. Its own docs: `rag-service/CLAUDE.md`.
+- **Audit adapter** (`backend/audit-adapter/`): put it in front of a RAG chatbot with a different request/response format (first real target: a Dify Cloud chatbot). One folder per target under `engine/adapters/<slug>/`; register `https://<adapter>/rag/<slug>/ask` with a `bots` row.
+  It never invents evidence: a target that exposes no chunks or pages can fail `retrieval_recall` / `citation_accuracy` and get N/A retrieval metrics (see its README table). Verify with `python -m scripts.check_contract`; debug with `scripts.try_upstream`. Its docs: `backend/audit-adapter/CLAUDE.md`.
 - Its `ALLOWED_ORIGINS` (on ITS Railway service) must list this app's Vercel origin: the Playground calls it from the browser. Nothing is set on Vercel for it.
 
 ## Known limits and risks

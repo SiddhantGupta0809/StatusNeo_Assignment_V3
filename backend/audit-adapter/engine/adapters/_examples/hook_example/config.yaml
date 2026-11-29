@@ -1,0 +1,13 @@
+# A target whose reply does not fit the declarative mapping: {"result": "ANSWER ||| doc.pdf#p3;doc.pdf#p5"}, authenticated with a request
+# signature computed per call. hook.py (same folder) shows BOTH hook functions. Prefer the declarative mapping whenever it is enough.
+slug: hook_example
+display_name: Hook example
+
+upstream:
+  url: "{{env.HOOK_BOT_URL}}/ask"
+  method: POST
+  body:
+    q: "{{message}}"        # build_request in hook.py may replace this whole request
+
+response:
+  content: result           # required by the config even though parse_response builds the reply

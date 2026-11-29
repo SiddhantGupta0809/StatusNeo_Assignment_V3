@@ -1,0 +1,29 @@
+# A simple in-house bot: POST {"query", "chat_history"} -> {"answer", "sources": [{"title", "page_no", "score"}], "no_answer": bool}.
+# It returns SOURCES but not the retrieved chunks: citations only. See the README table for which audit checks that makes N/A or failing.
+slug: generic_json
+display_name: Generic JSON bot (citations only)
+
+upstream:
+  url: "{{env.GENERIC_BOT_URL}}/ask"
+  method: POST
+  auth:
+    header: X-API-Key
+    value: "{{env.GENERIC_BOT_KEY}}"
+  body:
+    query: "{{message}}"
+    chat_history: "{{history}}"        # a JSON list of {role, content}
+history:
+  max_turns: 10
+  role_map: {assistant: bot}           # this bot calls the assistant "bot"
+
+response:
+  content: answer
+  refusal:
+    - path: no_answer                  # the bot's own flag
+      truthy: true
+  citations:
+    from: sources
+    fields:
+      document: title
+      page: page_no
+      score: score

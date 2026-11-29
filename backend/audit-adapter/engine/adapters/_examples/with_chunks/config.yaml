@@ -1,0 +1,42 @@
+# A bot that also returns the chunks it retrieved: FULL EVIDENCE, so every audit retrieval metric works.
+# Reply: {"output": {"text": "...", "answerable": true, "chunks": [{"id": 12, "source": "file.pdf", "page": 3, "page_end": 3, "text": "...", "score": 0.81, "heading": "..."}]}}
+slug: with_chunks
+display_name: Bot with chunks (full evidence)
+
+upstream:
+  url: "{{env.CHUNKS_BOT_URL}}/query"
+  method: POST
+  headers:
+    Authorization: "Bearer {{env.CHUNKS_BOT_KEY}}"
+  body:
+    question: "{{message}}"
+
+response:
+  content: output.text
+  refusal:                              # rules combine with OR
+    - path: output.answerable
+      equals: false                     # the bot's flag
+    - min_best_score: 0.30              # or: the best retrieved chunk is a poor match
+  evidence_list: output.chunks
+  citations:
+    fields:
+      document: source
+      page: page
+      chunkId: id
+      score: score
+      section: heading
+  retrieved:
+    fields:
+      chunkId: id
+      page: page
+      pageEnd: page_end
+      similarity: score
+      sectionPath: heading
+      text: text
+  context:
+    fields:
+      chunkId: id
+      document: source
+      page: page
+      section: heading
+      text: text

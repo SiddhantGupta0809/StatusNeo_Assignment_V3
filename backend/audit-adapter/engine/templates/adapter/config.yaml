@@ -1,0 +1,68 @@
+# Copy this folder to adapters/<slug>/ (the folder name MUST equal `slug`), fill in the values marked CHANGE, then:
+#   python -m scripts.try_upstream <slug> "a question" --fake-env        see the request that would be sent (no secrets needed)
+#   python -m scripts.try_upstream <slug> "a question" --send            call the target and see the raw and the mapped reply
+# Unknown keys are rejected on purpose: a typo fails the deploy instead of being ignored. Secrets are NEVER written here: use {{env.NAME}}.
+# Template variables in `upstream`: {{message}} (the question), {{history}} (a list of {role, content}), {{history_text}} ("User: ...\nAssistant: ..."),
+# {{messages}} (history + the question as a last user message), {{session_id}} (only with a `session:` block), {{env.NAME}} (an environment variable).
+# A value that is exactly one variable keeps its type ("{{history}}" becomes a JSON list); inside longer text it is inserted as text.
+# Paths read the target's reply: key, a.b.c, items[0], items[-1], items[*].title (every element), ["odd.key"]. A list of paths = first that exists.
+
+slug: my_bot                          # CHANGE. lowercase letters, digits, underscores; the audit URL will be /rag/<slug>/ask
+display_name: My target bot           # CHANGE
+
+upstream:
+  url: "{{env.TARGET_URL}}/ask"       # CHANGE. put the base address in an environment variable
+  method: POST                        # POST or GET (GET sends `query`, never a body)
+  auth:                               # optional sugar for one header
+    header: Authorization
+    value: "Bearer {{env.TARGET_API_KEY}}"
+  headers: {}                         # more headers, for example {X-Tenant: "acme"}
+  query: {}                           # URL query parameters
+  body:                               # CHANGE to the target's request body
+    query: "{{message}}"
+  timeout_s: 55                       # at most 55: the audit app waits 60 s for a bot
+  retry:                              # optional: statuses worth retrying, with a doubling pause (always inside timeout_s)
+    statuses: []                      # for example [429, 503]
+    attempts: 3
+    backoff_s: 1.0
+  # error_code_path: code             # optional: a short CODE in the target's error reply, shown in the 502 message (never the body)
+
+# How the audit's history reaches the target. Only used if `upstream` mentions {{history}}, {{history_text}} or {{messages}}.
+history:
+  max_turns: 20                       # most recent messages kept (0 = none)
+  role_map: {}                        # rename roles, for example {assistant: ai, user: human}
+  role_key: role                      # the key names inside each history item
+  content_key: content
+
+# A target that needs a session first (optional; anything stranger belongs in a hook):
+# session:
+#   create: {url: "{{env.TARGET_URL}}/session", method: POST, body: {}}
+#   id_path: data.id                   # the id is then available as {{session_id}} in `upstream`
+
+response:
+  content: answer                     # CHANGE: where the answer text is (a path, or a list of fallback paths)
+
+  # `refused` for the audit's refusal checks. Rules combine with OR. NO rules = never refused (refusal checks become unreliable).
+  refusal:
+    - starts_with: ["I don't know"]   # the answer opens with a phrase (case, spaces and curly quotes are ignored)
+    # - matches: "^(sorry|unfortunately)"        # a regular expression anywhere in the answer
+    # - {path: no_answer, truthy: true}          # a field of the reply; or {path: ok, equals: false}
+    # - {empty: sources}                         # a list that is missing or empty (NOT usable if the target lists passages even when it refuses)
+    # - {min_best_score: 0.3}                    # the best passage score is below a cutoff (needs retrieved or citations mapped)
+
+  # Evidence. Map ONLY what the target really returns: the adapter never invents citations or passages.
+  evidence_list: sources              # the list of passages; each kind below reads it unless it sets `from:`
+  citations:                          # allowed fields: document (required), page, policyId, section, chunkId, score
+    fields:
+      document: title
+      page: page_no
+      score: score
+  # retrieved:                        # fields: text (required), chunkId, page, pageEnd, similarity, sectionPath
+  #   fields: {chunkId: id, page: page, similarity: score, text: content}
+  # context:                          # fields: document (required), text (required), chunkId, page, policyId, section
+  #   fields: {chunkId: id, document: title, page: page, text: content}
+  # A field can be a path ("title"), "$index" (the passage's rank in this reply), or {path: [..], default: x} / {const: x}.
+  # A missing chunkId defaults to the passage's rank. Pages must be whole numbers (text like "p. 4" is rejected, not guessed).
+
+  # OPT-IN HEURISTIC, unreliable by nature: take the page from a footer inside the passage text (group 1 of the first match)
+  # page_from_text: {regex: 'Page (\d+) of \d+', text_path: content}

@@ -1,0 +1,41 @@
+# An OpenAI-style target: POST {"model", "messages": [...]} -> {"choices": [{"message": {"content": "..."}}], "retrieval": {"passages": [...]}}.
+# The retrieved passages come in a side field. History is sent as `messages` (the audit's history plus the new question).
+slug: chat_completions_style
+display_name: Chat-completions style bot
+
+upstream:
+  url: "{{env.CC_BOT_URL}}/v1/chat/completions"
+  method: POST
+  auth:
+    header: Authorization
+    value: "Bearer {{env.CC_BOT_KEY}}"
+  body:
+    model: support-rag
+    messages: "{{messages}}"             # history + the new question, as a list of {role, content}
+    temperature: 0
+history:
+  max_turns: 20
+
+response:
+  content: ["choices[0].message.content", "choices[0].text"]     # first path that exists
+  refusal:
+    - matches: "^(I (do not|don't) know|I could not find)"
+  evidence_list: retrieval.passages
+  citations:
+    fields:
+      document: doc
+      page: page
+      chunkId: $index                    # this target has no ids: the passage's position in the reply
+      score: score
+  retrieved:
+    fields:
+      chunkId: $index
+      page: page
+      similarity: score
+      text: text
+  context:
+    fields:
+      chunkId: $index
+      document: doc
+      page: page
+      text: text
