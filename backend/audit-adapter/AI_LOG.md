@@ -23,6 +23,11 @@ Built from `V3/Prompts/12_Audit_Adapter.txt` (location: `V3/backend/audit-adapte
   maps the reply it shows (test added); (2) **Dify words its refusals differently on every call**, so the single-phrase rule missed one of three real wordings (`refused: false` for an off-topic question). The rule now matches the opening "I'm sorry, but I don't / can't / cannot / am unable" (example and the reviewer's `dify_ecommerce` copy);
   the third real reply is a fixture; tests cover all three wordings, curly apostrophes and ordinary answers that must NOT count as refusals (188 tests). The robust fix remains in the Dify app (one fixed refusal sentence).
 
+## 3. Contract check against the real adapter (29 Nov 2026)
+- `check_contract` against the LOCAL adapter fronting the real Dify app: 10 of 11 PASS (health, info, answer, includeContext shape, off-topic refusal, history, the three 422 checks, 404). The CORS line failed because the local server was started without the Vercel origin in `ALLOWED_ORIGINS`: restart it with
+  `ALLOWED_ORIGINS=https://<vercel origin>,http://localhost:5173` and re-run (expect 11/11). On Railway the variable is a service setting.
+- A user error worth noting: "connection refused" on all 11 lines meant the server was not running (it must stay up in its own terminal, with the Dify variables exported there).
+
 ## Open items
 1. First live check against the real Dify app (human step, key in their own shell): `try_upstream dify_ecommerce "..." --send`, then `check_contract`; deploy; insert the `bots` row (README, step 6).
 2. Follow-ups for the audit app (a decision, not this project): treat missing evidence as NOT APPLICABLE for `retrieval_recall` and for citation accuracy without pages; an optional shared-secret header on bot calls; a UI to try a mapping.

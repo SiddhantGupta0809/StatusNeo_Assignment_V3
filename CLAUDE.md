@@ -90,9 +90,13 @@ Run all three test suites and `tsc` before saying anything is done. Report real 
 
 ## Current state (as of 29 Nov 2026)
 
-Done: UI shell, database + UI API, RAG engine (HR bot), Test Arena with LangSmith evals, conversational HDFC bot with live web search, conversational test runs, RAG Playground with retrieved chunks and retrieval metrics (precision@6, recall@6, MRR), classic ML audit (prompt 10: two Adult models, bootstrap CIs, calibration, fairness, PSI, plain-language findings, migration 007, ML results UI, Excel sheets).
+Done: UI shell, database + UI API, RAG engine (HR bot), Test Arena with LangSmith evals, conversational HDFC bot with live web search, conversational test runs, RAG Playground with retrieved chunks and retrieval metrics (precision@6, recall@6, MRR), classic ML audit (prompt 10: two Adult models, bootstrap CIs, calibration, fairness, PSI, plain-language findings, migration 007, ML results UI, Excel sheets),
+the **standalone RAG service** (prompt 11: own repo and database, deployed on Railway, registered here with one `bots` row, Playground chat works) and the **audit adapter** (prompt 12: built and tested, 188 tests; first live checks against the real Dify app done; see below).
 
 Latest real results (sex + race declared, shifted batch): logreg AUC 0.903 [0.898, 0.908], F1 0.652, acc 0.851; gbm AUC 0.927, F1 0.703, acc 0.871; both NOT CERTIFIED on fairness (selection ratio about 0.31 to 0.34 vs 0.80); shifted batch max PSI 0.435 / 0.403.
+
+Audit adapter status: `try_upstream --send` against the real Dify app works (after two fixes found there: `--send` called the target twice; Dify words its refusals differently on every call, so the rule matches the opening "I'm sorry, but I don't / can't / cannot / am unable"). `check_contract` against the LOCAL adapter passed 10 of 11; the CORS line failed because the local server had not been started with the
+Vercel origin in `ALLOWED_ORIGINS` (re-run after restarting it). NOT yet confirmed: the adapter's Railway deployment, `check_contract` against the Railway URL, the `bots` row for it, and a Test Arena run against the Dify bot.
 
 ## Manual steps still open for the human
 
@@ -100,13 +104,15 @@ Latest real results (sex + race declared, shifted batch): logreg AUC 0.903 [0.89
 2. Commit model artifacts (`classifiers/*`) and `ml_datasets/`; redeploy Engine, UI API and frontend; check the Engine log shows both classifiers loaded.
 3. Set bot URLs: `update bots set bot_url = 'https://<engine-url>/classify/adult_logreg/predict' where bot_name = 'Adult_LogReg_ML_bot';` (same for `adult_gbm` / `Adult_GBM_ML_bot`).
 4. Add the exact Vercel origin to `ALLOWED_ORIGINS` on both Railway services.
+5. Audit adapter / Dify: restart the local adapter with `ALLOWED_ORIGINS` including the Vercel origin and re-run `check_contract` (expect 11/11); commit and push `backend/audit-adapter/engine/adapters/dify_ecommerce/`; deploy it on Railway (root directory `backend/audit-adapter/engine`; variables `DIFY_BASE_URL`, `DIFY_API_KEY`, `ALLOWED_ORIGINS`);
+   run `check_contract` against the Railway URL; insert the `bots` row (`Dify_Kartova_Rag_bot`, `bot_url` = `https://<adapter-url>/rag/dify_ecommerce/ask`); in the Dify app set ONE fixed refusal sentence in the instructions and publish; then create a small RAG test set from the Kartova handbook and run it.
 
 ## External bots (tested as black boxes)
 
 - **Standalone RAG service** (`../rag-service`, own repo, own Supabase database, Railway root `engine/`): `https://rag-service-production-fe7a59c2.up.railway.app`, bot `ecommerce_policy`
   (Kartova customer policy handbook). Registered here by a `bots` row whose `bot_url` ends in `/rag/ecommerce_policy/ask`. Its `/ask` contract (with `includeContext`) is what this app's RAG runner and Playground rely on;
   verify any such service with its `python -m scripts.check_contract <url> <slug> --question "..." --origin <audit frontend origin>`. To add a bot: see `rag-service/README.md`, then insert a `bots` row. Its own docs: `rag-service/CLAUDE.md`.
-- **Audit adapter** (`backend/audit-adapter/`): put it in front of a RAG chatbot with a different request/response format (first real target: a Dify Cloud chatbot). One folder per target under `engine/adapters/<slug>/`; register `https://<adapter>/rag/<slug>/ask` with a `bots` row.
+- **Audit adapter** (`backend/audit-adapter/`): put it in front of a RAG chatbot with a different request/response format (first real target: a Dify Cloud chatbot, verified live with `try_upstream`). One folder per target under `engine/adapters/<slug>/`; register `https://<adapter>/rag/<slug>/ask` with a `bots` row.
   It never invents evidence: a target that exposes no chunks or pages can fail `retrieval_recall` / `citation_accuracy` and get N/A retrieval metrics (see its README table). Verify with `python -m scripts.check_contract`; debug with `scripts.try_upstream`. Its docs: `backend/audit-adapter/CLAUDE.md`.
 - Its `ALLOWED_ORIGINS` (on ITS Railway service) must list this app's Vercel origin: the Playground calls it from the browser. Nothing is set on Vercel for it.
 
