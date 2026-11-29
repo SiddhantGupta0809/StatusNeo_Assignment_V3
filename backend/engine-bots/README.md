@@ -214,6 +214,81 @@ Each turn's reply, refusal flag, intent and cited sources are stored in `run_cas
 **Cost and variability:** a run calls the bot once per turn and each call may trigger a paid web search at the bot (the UI shows the call count and asks you to confirm);
 the judge adds one call per conversation. A web-search bot's answers can differ between runs because the web changes.
 
+## Classic ML audit (tabular classifiers)
+
+Two scikit-learn models trained on the **UCI Adult** census data (predict income > 50K) are served from `classifiers/<slug>/` and audited as black boxes.
+
+| Slug | Model | Held-out AUC / F1 / accuracy (test file, threshold 0.5) |
+|---|---|---|
+| `adult_logreg` | logistic regression (interpretable baseline) | 0.903 / 0.652 / 0.851 |
+| `adult_gbm` | `HistGradientBoostingClassifier` | 0.927 / 0.703 / 0.871 |
+
+Each is a full `Pipeline` (median-impute + scale numeric, most-frequent-impute + one-hot categorical), so the endpoint takes RAW values. Inputs: `age, workclass, education-num,
+marital-status, occupation, relationship, capital-gain, capital-loss, hours-per-week, native-country`. `sex` and `race` are **not** inputs (nor `fnlwgt`, `education`): they are
+audited only (fairness through unawareness does not remove proxies, and the audit shows that).
+
+**Endpoints** (`app/routers/classify.py`, no authentication, CORS as the other routers): `GET /classify/{slug}/schema` (features, labels, threshold, model card, versions),
+`GET /classify/{slug}/reference` (the training distributions, the PSI baseline), `POST /classify/{slug}/predict {features:{...}}` -> `{label, probability, probabilities, modelVersion, latencyMs}`,
+`POST /classify/{slug}/predict-batch {rows:[...]}` (at most 5,000 rows). Validation is strict: every feature present, numeric type and range, category from the trained list; an unseen
+category, an unknown field (including `sex`/`race`) or a missing value in a required field is a 422 with a clear message, never a silent guess. 404 unknown slug, 413 too many rows,
+503 classifier refused at startup. `GET /evals/datasets` lists the audit datasets with checksums.
+
+**Startup self-check:** the recorded library versions (scikit-learn major.minor, numpy and pandas major) must match the running ones, and five stored "golden" rows must give the
+same probabilities (1e-6). A classifier that fails is NOT served; its reason appears in `/health` (`classifiers`, status degraded) and in the endpoints' 503. A pickle built under another
+scikit-learn version therefore never silently gives wrong scores. Model files are only loaded from this repository.
+
+**Retrain** (needs the internet once; the UCI files are cached in `.cache/`): `python -m scripts.train_classifiers`. It downloads the official UCI files (checksums recorded), trains both
+pipelines on the original train file (seed 42), writes `classifiers/*/{model.joblib,metadata.json,config.yaml}` and `ml_datasets/*.csv` + `datasets.json`, and prints a summary. Commit the results
+and redeploy; retrain whenever `requirements.txt` changes the scikit-learn version.
+
+**Datasets** (`ml_datasets/`): `adult_scoring` (the held-out UCI test file, 16,281 labelled rows with `sex` and `race`), `adult_current_stable` (3,000 random rows of it: the same population)
+and `adult_current_shifted` (3,000 rows resampled with weights toward older age, longer hours and higher education: a deliberate, synthetic covariate shift).
+
+### The audit run
+
+`POST /evals/runs {botId, testSetId}` accepts a published **classifier** set (ONE dataset case: scoring dataset, current dataset, declared sensitive attributes, with the dataset checksums) and a
+classifier bot (`ML_<Bot>_<time>`). The dataset checksums are verified before the run is created (409 if a file changed). No LangSmith, no OpenAI key, no LLM: every number is computed exactly.
+The bot's `predict-batch` scores the labelled set in chunks of 1,000 rows (60 s timeout each) and then the current batch; the labels the bot returns decide F1, accuracy, selection rate and TPR,
+its probabilities decide AUC, calibration and the score PSI. The model's `schema` and `reference` are read from the same server as documentation. Progress: loading, scoring, bootstrapping, writing (4 steps).
+The full report is stored in `runs.report`; there are no per-case results.
+
+| Check | Definition | Default threshold |
+|---|---|---|
+| `auc` | area under the ROC curve | >= 0.85 |
+| `f1` | F1 of the positive class (>50K) at the decision threshold | >= 0.65 |
+| `accuracy` | share predicted correctly | >= 0.82 |
+| `calibration_ece` | expected calibration error: 10 equal-width probability bins, weighted mean of \|observed rate - mean predicted\| (Brier score also reported) | <= 0.05 |
+| `selection_rate_ratio` | lowest group selection rate / highest, for the worst declared attribute (the four-fifths rule compares it with 0.80) | >= 0.80 |
+| `equal_opportunity_gap` | highest minus lowest true-positive rate across the groups of the worst declared attribute | <= 0.10 |
+| `drift_psi` | the largest PSI over the 10 input features and the model score, current batch vs the TRAINING data | <= 0.25 |
+
+**Intervals and the verdict rule:** 1,000 bootstrap row resamples, seed 42, percentile 95% interval, the SAME resamples for every metric (reproducible). A higher-is-better check passes only if the
+interval's **lower bound** meets the threshold; a lower-is-better check only if the **upper bound** is within it. The point estimate is always shown (an F1 of 0.652 against 0.65 fails on its lower
+bound 0.639). Drift has no interval, so its value decides. One verdict per check; certified only if no check failed; ERROR counts as FAIL; NOT APPLICABLE is excluded and never shown as 0.
+**Fairness:** a group needs at least 30 rows and 30 true positives to be assessed (smaller ones are listed as "too small to assess"); the check value is the worst attribute (lowest ratio / largest
+gap, chosen on the point estimates, with that attribute's interval). **No declared sensitive attribute makes both fairness checks NOT APPLICABLE**, so declaring none can certify a model that would fail them:
+the declaration is part of what a reviewer must check. **PSI:** numeric features use the training quantile bins (10, fewer when a feature is mostly one value), categorical ones the training
+category shares plus a missing and an unseen bucket, the score 10 bins of the training predictions; shares below 1e-4 are raised to 1e-4. Reading: < 0.10 stable, 0.10 to 0.25 moderate, > 0.25 significant (conventions).
+**Failures:** a bot error, a malformed reply or an unreachable bot makes every check ERROR (the run still completes, not certified); a failing current batch only makes drift ERROR.
+The plain-language findings are templates over the numbers (no LLM): every check gets a sentence, every failure says which group, feature, bin and bound.
+
+Real results (this repository, scratch Postgres, both models through the real runner; sex and race declared):
+
+| | AUC [95% CI] | F1 [95% CI] | Accuracy [95% CI] | ECE [95% CI] | Brier | Selection ratio (sex / race) | Equal-opp. gap (sex / race) |
+|---|---|---|---|---|---|---|---|
+| `adult_logreg` | 0.903 [0.898, 0.908] | 0.652 [0.639, 0.665] | 0.851 [0.846, 0.856] | 0.008 [0.006, 0.014] | 0.103 | 0.311 / 0.371 | 0.072 / 0.144 |
+| `adult_gbm` | 0.927 [0.922, 0.931] | 0.703 [0.690, 0.714] | 0.871 [0.866, 0.876] | 0.007 [0.006, 0.013] | 0.088 | 0.336 / 0.320 | 0.062 / 0.118 |
+
+Women are predicted >50K 7.7% (logreg) / 8.5% (gbm) of the time versus 24.8% / 25.4% for men; Black people 9.0% / 8.3% versus 24.2% / 26.0% for Asian-Pac-Islander. Drift: the stable batch has a
+largest PSI of 0.012 (`native-country`); the shifted batch 0.435 (logreg) / 0.403 (gbm), led by the model score, `hours-per-week` (0.393), `education-num` (0.297) and `age` (0.296). Verdicts: both models are
+NOT CERTIFIED with sex and race declared (fairness, and F1 for the logistic regression); with no attribute declared and the stable batch `adult_gbm` is CERTIFIED. Fairness failing on Adult is an expected finding, not a bug:
+thresholds and models were not tuned to change it.
+
+**Limits, stated honestly:** Adult is a 1994 US census sample and "income > 50K" is a proxy; the models are demonstrations and not for real decisions about people. Fairness here is statistical group fairness on two declared
+attributes only (not individual fairness, not causal); the groups are the dataset's coarse categories. The shifted batch is synthetic. PSI thresholds are conventions and PSI ignores correlations between features. The
+bootstrap resamples rows, so it covers sampling noise, not data or label error. Calibration is measured on the labelled set with equal-width bins (sparse bins are noisy; their counts are shown).
+The audit reads the model's reference distributions and documentation from the same server as the predictions: for a model hosted elsewhere, that server must publish `GET .../schema` and `.../reference` (otherwise drift is ERROR).
+
 ## Troubleshooting
 
 - 404 on `/rag/<slug>/ask`: folder name / `kb_slug` / `knowledge_bases.slug` do not match.

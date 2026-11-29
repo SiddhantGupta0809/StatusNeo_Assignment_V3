@@ -8,7 +8,7 @@ import { OriginBadge, ReviewBadge } from './CaseBadges';
 import { TestCaseEditor } from './editors/TestCaseEditor';
 
 const headline = (c: TestCase): string =>
-  c.botType === 'rag' ? c.question : c.botType === 'conversational' ? c.title : `${c.expectedLabel || 'Unlabelled'}: ${c.documentText.slice(0, 70)}`;
+  c.botType === 'rag' ? c.question : c.botType === 'conversational' ? c.title : `${c.scoringDataset || 'No scoring dataset'} → drift against ${c.currentDataset || 'no current dataset'}`;
 
 interface Props {
   testCase: TestCase;

@@ -173,6 +173,25 @@ answer", which it read strictly for broad "what is X" questions. Fix: `rag/compa
 question (summarising a policy's purpose, scope and rules) and to refuse only when the context has NOTHING relevant. Checked on the same context: the broad question is answered, a specific one
 still is, and two unanswerable questions (stock options, paternity leave) are still refused. Note: changing a `check_definitions` threshold never affects the Playground; thresholds only decide test-run verdicts.
 
+## 9. Classic ML audit (prompt 10)
+- **Replaced the document-classifier mock** with two real models on UCI Adult (`adult_logreg`, `adult_gbm`), served by the Engine (`/classify/{slug}/schema|reference|predict|predict-batch`) behind a startup self-check
+  (library versions + golden rows). Training is reproducible (`scripts/train_classifiers.py`, seed 42, checksums); the CSVs and artifacts are committed.
+- **Audit** (`evals/tabular/`): AUC/F1/accuracy with 95% bootstrap intervals (1,000 resamples, seed 42, shared resamples), calibration (ECE, Brier, reliability bins), fairness by declared attribute (selection-rate ratio,
+  equal-opportunity gap; worst attribute; none declared = not applicable), PSI drift; verdict by the conservative interval bound; plain-language findings from templates; report in `runs.report`. No LLM, no keys.
+- **Database:** migration 007 (unit `number`, new checks, `runs.report`, registry), run twice on a scratch Postgres. **UI API:** dataset case schema (old shape rejected), one case per classifier set, `report` in run detail.
+- **Frontend:** `TabularPanel`, `DatasetCaseEditor`, ML results components, Excel sheets, `number` unit; the document-classifier mock, `lib/metrics.ts` and `services/mock/` are deleted.
+- **Verified:** engine 380 tests, UI-API 52, frontend 88; a real end-to-end run on a scratch Postgres (both models, stable / shifted / no-attribute sets, no API keys set) and a browser test of the Playground,
+  the dataset editor, the run and the results page. Real numbers are in the engine README.
+- **Bug found on the way:** missing categorical values were `None` at serving time but `NaN` in training, which gave different probabilities for rows with missing values; the golden self-check caught it. Now `NaN` everywhere.
+
+### Deviations (prompt 10)
+- The audit also reads `GET /classify/{slug}/reference` (the PSI baseline) and `schema` from the model's server, besides `predict-batch`: PSI needs the training distributions, which live in the model metadata.
+- The labels the bot returns decide F1/accuracy/selection/TPR (the bot's own decision), not a threshold the audit applies.
+- A failing current batch makes only the drift check ERROR (the prompt said every check); a failing scoring set makes every check ERROR.
+- Added `evals/tabular/verdicts.py` (not in the file list) for the pure verdict rule; the dataset checksums are stored by the editor and verified by the Engine, so the UI API never calls the Engine.
+- `start_run` now checks the LangSmith/OpenAI keys after the bot type is known (a classifier run needs neither); the two existing tests that used `classifier` as an "unrunnable type" use another type.
+- With no sensitive attribute declared, fairness is not applicable by the rule, so a model can be CERTIFIED without a fairness check: reviewers should look at the declared attributes.
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.
@@ -188,6 +207,7 @@ still is, and two unanswerable questions (stock options, paternity leave) are st
 - Railway spending limit was skipped by the user (free tier); to be revisited if needed.
 
 ## Open items
+0. Classic ML audit: run `007_tabular_classifiers.sql`, commit the artifacts and CSVs, redeploy Engine / UI API / frontend, watch the Engine log for both classifiers loaded, set the two `bots.bot_url` values (see `backend/database/README.md`).
 1. Add the exact Vercel address to `ALLOWED_ORIGINS` on both Railway services (UI-API and engine), then hard-refresh the site.
 2. Set `bots.bot_url` for `HR_Policy_Rag_bot` to `https://<engine-url>/rag/company_hr_policy/ask` (if not done yet).
 3. Wire the frontend's `sendMessage()` to the bot's URL so the Playground shows real answers instead of canned ones. This is a later prompt.

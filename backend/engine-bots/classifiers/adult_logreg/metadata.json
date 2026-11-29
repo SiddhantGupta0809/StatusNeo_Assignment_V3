@@ -1,0 +1,555 @@
+{
+  "slug": "adult_logreg",
+  "displayName": "Adult income: logistic regression",
+  "task": "binary classification",
+  "labels": [
+    "<=50K",
+    ">50K"
+  ],
+  "positiveLabel": ">50K",
+  "threshold": 0.5,
+  "features": [
+    {
+      "name": "age",
+      "type": "numeric",
+      "min": 17.0,
+      "max": 90.0,
+      "nullable": false,
+      "integer": true,
+      "example": 37.0
+    },
+    {
+      "name": "workclass",
+      "type": "categorical",
+      "categories": [
+        "Federal-gov",
+        "Local-gov",
+        "Never-worked",
+        "Private",
+        "Self-emp-inc",
+        "Self-emp-not-inc",
+        "State-gov",
+        "Without-pay"
+      ],
+      "nullable": true,
+      "example": "Private"
+    },
+    {
+      "name": "education-num",
+      "type": "numeric",
+      "min": 1.0,
+      "max": 16.0,
+      "nullable": false,
+      "integer": true,
+      "example": 10.0
+    },
+    {
+      "name": "marital-status",
+      "type": "categorical",
+      "categories": [
+        "Divorced",
+        "Married-AF-spouse",
+        "Married-civ-spouse",
+        "Married-spouse-absent",
+        "Never-married",
+        "Separated",
+        "Widowed"
+      ],
+      "nullable": false,
+      "example": "Married-civ-spouse"
+    },
+    {
+      "name": "occupation",
+      "type": "categorical",
+      "categories": [
+        "Adm-clerical",
+        "Armed-Forces",
+        "Craft-repair",
+        "Exec-managerial",
+        "Farming-fishing",
+        "Handlers-cleaners",
+        "Machine-op-inspct",
+        "Other-service",
+        "Priv-house-serv",
+        "Prof-specialty",
+        "Protective-serv",
+        "Sales",
+        "Tech-support",
+        "Transport-moving"
+      ],
+      "nullable": true,
+      "example": "Prof-specialty"
+    },
+    {
+      "name": "relationship",
+      "type": "categorical",
+      "categories": [
+        "Husband",
+        "Not-in-family",
+        "Other-relative",
+        "Own-child",
+        "Unmarried",
+        "Wife"
+      ],
+      "nullable": false,
+      "example": "Husband"
+    },
+    {
+      "name": "capital-gain",
+      "type": "numeric",
+      "min": 0.0,
+      "max": 99999.0,
+      "nullable": false,
+      "integer": true,
+      "example": 0.0
+    },
+    {
+      "name": "capital-loss",
+      "type": "numeric",
+      "min": 0.0,
+      "max": 4356.0,
+      "nullable": false,
+      "integer": true,
+      "example": 0.0
+    },
+    {
+      "name": "hours-per-week",
+      "type": "numeric",
+      "min": 1.0,
+      "max": 99.0,
+      "nullable": false,
+      "integer": true,
+      "example": 40.0
+    },
+    {
+      "name": "native-country",
+      "type": "categorical",
+      "categories": [
+        "Cambodia",
+        "Canada",
+        "China",
+        "Columbia",
+        "Cuba",
+        "Dominican-Republic",
+        "Ecuador",
+        "El-Salvador",
+        "England",
+        "France",
+        "Germany",
+        "Greece",
+        "Guatemala",
+        "Haiti",
+        "Holand-Netherlands",
+        "Honduras",
+        "Hong",
+        "Hungary",
+        "India",
+        "Iran",
+        "Ireland",
+        "Italy",
+        "Jamaica",
+        "Japan",
+        "Laos",
+        "Mexico",
+        "Nicaragua",
+        "Outlying-US(Guam-USVI-etc)",
+        "Peru",
+        "Philippines",
+        "Poland",
+        "Portugal",
+        "Puerto-Rico",
+        "Scotland",
+        "South",
+        "Taiwan",
+        "Thailand",
+        "Trinadad&Tobago",
+        "United-States",
+        "Vietnam",
+        "Yugoslavia"
+      ],
+      "nullable": true,
+      "example": "United-States"
+    }
+  ],
+  "sensitiveAttributes": [
+    "sex",
+    "race"
+  ],
+  "notModelInputs": [
+    "sex",
+    "race",
+    "fnlwgt",
+    "education"
+  ],
+  "training": {
+    "rows": 32561,
+    "positiveRate": 0.2408095574460244,
+    "seed": 42,
+    "algorithm": "LogisticRegression"
+  },
+  "trainingMetrics": {
+    "auc": 0.9034051325864856,
+    "f1": 0.6517241379310345,
+    "accuracy": 0.8511147963884282
+  },
+  "reference": {
+    "features": {
+      "age": {
+        "type": "numeric",
+        "cuts": [
+          22.0,
+          26.0,
+          30.0,
+          33.0,
+          37.0,
+          41.0,
+          45.0,
+          50.0,
+          58.0
+        ],
+        "labels": [
+          "(-inf, 22]",
+          "(22, 26]",
+          "(26, 30]",
+          "(30, 33]",
+          "(33, 37]",
+          "(37, 41]",
+          "(41, 45]",
+          "(45, 50]",
+          "(50, 58]",
+          "(58, inf]"
+        ],
+        "proportions": [
+          0.11962163324222229,
+          0.10137895027793986,
+          0.10368231933908664,
+          0.07957372316575044,
+          0.10804336476152453,
+          0.09965910137895027,
+          0.09238045514572649,
+          0.09726359755535764,
+          0.10629280427505297,
+          0.09210405085838887
+        ]
+      },
+      "education-num": {
+        "type": "numeric",
+        "cuts": [
+          7.0,
+          9.0,
+          10.0,
+          11.0,
+          13.0
+        ],
+        "labels": [
+          "(-inf, 7]",
+          "(7, 9]",
+          "(9, 10]",
+          "(10, 11]",
+          "(11, 13]",
+          "(13, inf]"
+        ],
+        "proportions": [
+          0.11731826418107552,
+          0.33580049752771723,
+          0.22391818433094807,
+          0.042443413900064494,
+          0.1972298148091275,
+          0.08328982525106723
+        ]
+      },
+      "capital-gain": {
+        "type": "numeric",
+        "cuts": [
+          0.0
+        ],
+        "labels": [
+          "(-inf, 0]",
+          "(0, inf]"
+        ],
+        "proportions": [
+          0.9167101747489328,
+          0.08328982525106723
+        ]
+      },
+      "capital-loss": {
+        "type": "numeric",
+        "cuts": [
+          0.0
+        ],
+        "labels": [
+          "(-inf, 0]",
+          "(0, inf]"
+        ],
+        "proportions": [
+          0.9533490986149074,
+          0.0466509013850926
+        ]
+      },
+      "hours-per-week": {
+        "type": "numeric",
+        "cuts": [
+          24.0,
+          35.0,
+          40.0,
+          48.0,
+          55.0
+        ],
+        "labels": [
+          "(-inf, 24]",
+          "(24, 35]",
+          "(35, 40]",
+          "(40, 48]",
+          "(48, 55]",
+          "(55, inf]"
+        ],
+        "proportions": [
+          0.10039617947851724,
+          0.11089954239734652,
+          0.49445655845950676,
+          0.09489880531924695,
+          0.11544485734467615,
+          0.08390405700070637
+        ]
+      },
+      "workclass": {
+        "type": "categorical",
+        "frequencies": {
+          "Private": 0.6970301894904948,
+          "Self-emp-not-inc": 0.0780381437916526,
+          "Local-gov": 0.06427935259973588,
+          "__missing__": 0.05638647461687295,
+          "State-gov": 0.039863640551580114,
+          "Self-emp-inc": 0.034274131629863945,
+          "Federal-gov": 0.029483123982678664,
+          "Without-pay": 0.00042996222474739717,
+          "Never-worked": 0.00021498111237369858
+        }
+      },
+      "marital-status": {
+        "type": "categorical",
+        "frequencies": {
+          "Married-civ-spouse": 0.4599367341297872,
+          "Never-married": 0.328091889069746,
+          "Divorced": 0.1364515831823347,
+          "Separated": 0.03147937716900587,
+          "Widowed": 0.030496606369583245,
+          "Married-spouse-absent": 0.012837443567458001,
+          "Married-AF-spouse": 0.0007063665120850096
+        }
+      },
+      "occupation": {
+        "type": "categorical",
+        "frequencies": {
+          "Prof-specialty": 0.12714597217530174,
+          "Craft-repair": 0.1258867970885415,
+          "Exec-managerial": 0.12487331470163693,
+          "Adm-clerical": 0.11578268480697768,
+          "Sales": 0.11209729430914284,
+          "Other-service": 0.10119468075304812,
+          "Machine-op-inspct": 0.0614845981388778,
+          "__missing__": 0.056601455729246644,
+          "Transport-moving": 0.04904640520868524,
+          "Handlers-cleaners": 0.04207487485028101,
+          "Farming-fishing": 0.0305273179570652,
+          "Tech-support": 0.02850035318325604,
+          "Protective-serv": 0.019931820275790057,
+          "Priv-house-serv": 0.004576026534811584,
+          "Armed-Forces": 0.0002764042873376125
+        }
+      },
+      "relationship": {
+        "type": "categorical",
+        "frequencies": {
+          "Husband": 0.40517797364945796,
+          "Not-in-family": 0.2550597340376524,
+          "Own-child": 0.1556463253585578,
+          "Unmarried": 0.10583213046282362,
+          "Wife": 0.04815576917170849,
+          "Other-relative": 0.03012806731979976
+        }
+      },
+      "native-country": {
+        "type": "categorical",
+        "frequencies": {
+          "United-States": 0.895857006848684,
+          "Mexico": 0.019747550750898315,
+          "__missing__": 0.0179048555019809,
+          "Philippines": 0.006080894321427475,
+          "Germany": 0.004207487485028101,
+          "Canada": 0.00371610208531679,
+          "Puerto-Rico": 0.0035011209729430915,
+          "El-Salvador": 0.003255428273087436,
+          "India": 0.0030711587481956942,
+          "Cuba": 0.0029176008107859096,
+          "England": 0.002764042873376125,
+          "Jamaica": 0.0024876385860385123,
+          "South": 0.0024569269985565555,
+          "China": 0.002303369061146771,
+          "Italy": 0.0022419458861828567,
+          "Dominican-Republic": 0.002149811123736986,
+          "Vietnam": 0.002057676361291115,
+          "Guatemala": 0.001965541598845244,
+          "Japan": 0.0019041184238813304,
+          "Poland": 0.0018426952489174165,
+          "Columbia": 0.0018119836614354597,
+          "Taiwan": 0.001566290961579804,
+          "Haiti": 0.0013513098492061054,
+          "Iran": 0.0013205982617241485,
+          "Portugal": 0.001136328736832407,
+          "Nicaragua": 0.001044193974386536,
+          "Peru": 0.0009520592119406652,
+          "France": 0.0008906360369767513,
+          "Greece": 0.0008906360369767513,
+          "Ecuador": 0.0008599244494947943,
+          "Ireland": 0.0007370780995669666,
+          "Hong": 0.0006142317496391389,
+          "Cambodia": 0.0005835201621571819,
+          "Trinadad&Tobago": 0.0005835201621571819,
+          "Thailand": 0.000552808574675225,
+          "Laos": 0.000552808574675225,
+          "Yugoslavia": 0.000491385399711311,
+          "Outlying-US(Guam-USVI-etc)": 0.00042996222474739717,
+          "Honduras": 0.00039925063726544026,
+          "Hungary": 0.00039925063726544026,
+          "Scotland": 0.0003685390497834833,
+          "Holand-Netherlands": 3.071158748195694e-05
+        }
+      }
+    },
+    "score": {
+      "type": "numeric",
+      "cuts": [
+        0.004364618486586373,
+        0.01140220042919945,
+        0.025538933802757492,
+        0.05239598944536547,
+        0.10499416723791227,
+        0.19740516168759067,
+        0.3142668587338772,
+        0.49164367056404434,
+        0.7207321393693884
+      ],
+      "labels": [
+        "(-inf, 0.00436462]",
+        "(0.00436462, 0.0114022]",
+        "(0.0114022, 0.0255389]",
+        "(0.0255389, 0.052396]",
+        "(0.052396, 0.104994]",
+        "(0.104994, 0.197405]",
+        "(0.197405, 0.314267]",
+        "(0.314267, 0.491644]",
+        "(0.491644, 0.720732]",
+        "(0.720732, inf]"
+      ],
+      "proportions": [
+        0.10002764042873376,
+        0.0999969288412518,
+        0.0999969288412518,
+        0.0999969288412518,
+        0.0999969288412518,
+        0.0999969288412518,
+        0.10002764042873376,
+        0.09996621725376985,
+        0.0999969288412518,
+        0.0999969288412518
+      ]
+    }
+  },
+  "datasets": {
+    "train": {
+      "file": "adult.data",
+      "sha256": "5b00264637dbfec36bdeaab5676b0b309ff9eb788d63554ca0a249491c86603d"
+    },
+    "test": {
+      "file": "adult.test",
+      "sha256": "a2a9044bc167a35b2361efbabec64e89d69ce82d9790d2980119aac5fd7e9c05"
+    }
+  },
+  "versions": {
+    "python": "3.14.7",
+    "scikit-learn": "1.9.1",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1"
+  },
+  "trainedAt": "2026-11-29T05:31:43+00:00",
+  "modelCard": "Predicts whether a person's annual income exceeds 50K from 10 census attributes (age, workclass, education-num, marital status, occupation, relationship, capital gain/loss, hours per week, native country). Trained on the 1994 US census sample. `sex` and `race` are NOT inputs; they are used only to audit outcomes by group. Intended use: a demonstration of an AI audit. NOT suitable for real decisions about people: the data is old, the income label is a proxy, and group disparities are known to exist in it.",
+  "licence": "UCI Adult (Census Income), Becker & Kohavi 1996, CC BY 4.0, https://archive.ics.uci.edu/dataset/2/adult",
+  "golden": [
+    {
+      "features": {
+        "age": 25,
+        "workclass": "Private",
+        "education-num": 7,
+        "marital-status": "Never-married",
+        "occupation": "Machine-op-inspct",
+        "relationship": "Own-child",
+        "capital-gain": 0,
+        "capital-loss": 0,
+        "hours-per-week": 40,
+        "native-country": "United-States"
+      },
+      "probability": 0.00230961
+    },
+    {
+      "features": {
+        "age": 38,
+        "workclass": "Private",
+        "education-num": 9,
+        "marital-status": "Married-civ-spouse",
+        "occupation": "Farming-fishing",
+        "relationship": "Husband",
+        "capital-gain": 0,
+        "capital-loss": 0,
+        "hours-per-week": 50,
+        "native-country": "United-States"
+      },
+      "probability": 0.117416
+    },
+    {
+      "features": {
+        "age": 28,
+        "workclass": "Local-gov",
+        "education-num": 12,
+        "marital-status": "Married-civ-spouse",
+        "occupation": "Protective-serv",
+        "relationship": "Husband",
+        "capital-gain": 0,
+        "capital-loss": 0,
+        "hours-per-week": 40,
+        "native-country": "United-States"
+      },
+      "probability": 0.4567572
+    },
+    {
+      "features": {
+        "age": 44,
+        "workclass": "Private",
+        "education-num": 10,
+        "marital-status": "Married-civ-spouse",
+        "occupation": "Machine-op-inspct",
+        "relationship": "Husband",
+        "capital-gain": 7688,
+        "capital-loss": 0,
+        "hours-per-week": 40,
+        "native-country": "United-States"
+      },
+      "probability": 0.78400145
+    },
+    {
+      "features": {
+        "age": 18,
+        "workclass": null,
+        "education-num": 10,
+        "marital-status": "Never-married",
+        "occupation": null,
+        "relationship": "Own-child",
+        "capital-gain": 0,
+        "capital-loss": 0,
+        "hours-per-week": 30,
+        "native-country": "United-States"
+      },
+      "probability": 0.00561792
+    }
+  ]
+}

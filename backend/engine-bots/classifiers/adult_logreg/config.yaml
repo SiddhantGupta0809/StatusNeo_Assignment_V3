@@ -1,0 +1,8 @@
+# sensitive_attributes are audited, NOT model inputs
+slug: adult_logreg
+display_name: 'Adult income: logistic regression'
+bot_name: Adult_LogReg_ML_bot
+threshold: 0.5
+sensitive_attributes:
+- sex
+- race

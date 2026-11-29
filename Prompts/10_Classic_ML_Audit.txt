@@ -1,0 +1,163 @@
+# ROLE
+You are a senior ML engineer and full-stack engineer (Python/FastAPI, scikit-learn, PostgreSQL, React/TypeScript) with strong experience in
+model evaluation, fairness auditing and drift monitoring. You build small, modular, well-tested, reproducible code that matches the existing
+code, and you touch existing files only where necessary.
+
+# CONTEXT
+We are building an **AI Audit App**. Read the code before you start. Already done and working:
+- **Engine** (`V3/backend/engine-bots`, FastAPI): RAG bots (`rag/<slug>/`), conversational web-search bots (`conversational/<slug>/`), `core/`, `evals/` (Test Arena runs:
+  `POST /evals/runs`, `evals/runner.py` dispatches by bot type through `_PROFILES`; results saved in `runs` / `run_case_results`; `evals/aggregate.py`).
+- **UI API** (`V3/backend/UI-API`): bot registry, `check_definitions` (thresholds, the single source of truth; units `ratio` | `ms`), test sets/cases (`test_cases.payload` jsonb), run history, reports.
+- **Frontend** (`V3/frontend`): Playground, Test Arena (test sets, run config, results + case drawer), Reports + Excel export.
+- **The classifier bot type is currently a MOCK:** `bot_types.code = 'classifier'` ("ML Chatbot"); two placeholder bots (`Doc_Type_Classifier_ML_bot`, `Legacy_Sorter_ML_bot`) with fake URLs; the Playground
+  `ClassifierPanel` returns canned document-type predictions; `ClassifierTestCase` is `{documentText, fileName, expectedLabel}`; classifier check rows in `check_definitions` are `accuracy`,
+  `precision_macro`, `recall_macro`, `f1_macro`; classifier runs are rejected ("coming soon"). Types `ConfusionMatrix`, `ClassMetrics`, `RunConfig` etc. already exist.
+- **Audit rules (fixed):** ERROR counts as FAIL; NOT APPLICABLE is excluded from rates and never shown as 0; latency is p50/p95 only and informational (never an average, never a verdict).
+
+# THE PROBLEM STATEMENT (what this task must deliver)
+"Classic ML model. Train two classifiers on a public tabular dataset (UCI Adult) behind a prediction endpoint. Score AUC, F1 and accuracy with 95% bootstrap intervals, calibration, fairness by a
+declared sensitive attribute (selection-rate ratio, equal-opportunity gap) and drift (PSI). No sensitive attribute declared means fairness is not applicable." The audit report should also EXPLAIN each
+failure concretely in plain language (for example: "Equal-opportunity gap 0.18 exceeds 0.10: the model finds 68% of true high earners among women versus 86% among men").
+
+# DECISIONS (1-5 CONFIRMED by the reviewer; 6 onward are defaults the reviewer may edit before development starts)
+D1. **Dataset: UCI Adult** (predict income > 50K). Public source: the UCI Machine Learning Repository (CC BY 4.0; Becker & Kohavi, 1996). Download it in the training script from the official UCI https URL
+    (verify the URL works; do not invent one). Record the licence/attribution in the README and in each dataset's metadata.
+D2. **Declared sensitive attributes: BOTH `sex` and `race`.** They are declared in the classifier's config and in the test set; the audit reports each, and the fairness checks use the WORST attribute.
+D3. **Verdict rule = the 95% interval, conservatively:** a higher-is-better metric passes only if the interval's LOWER bound meets the threshold; a lower-is-better metric passes only if the UPPER bound is
+    within the threshold. The point estimate is always shown too.
+D4. **The agent generates the CSVs from the public data** (reproducible, seeded, committed because they are small and public): a labelled held-out scoring set, a "current / stable" batch and a deliberately
+    "current / shifted" batch for the drift demonstration (documented construction, see Part 2).
+D5. **Replace the document-type classifier mock completely** (panel, types, placeholder bots, old checks); no mock code left behind.
+D6. **Two models:** `adult_logreg` (logistic regression, the interpretable baseline) and `adult_gbm` (scikit-learn `HistGradientBoostingClassifier`). Each is a full `Pipeline` (imputation, scaling, one-hot) so the
+    endpoint takes RAW feature values. Same data, same seeds, only the algorithm differs. Dependencies: scikit-learn, pandas, numpy, joblib (pin compatible ranges).
+D7. **The models do NOT use the sensitive attributes as inputs** (`sex`, `race` are dropped from the model features, along with `fnlwgt` and the redundant `education`); the audit still uses them, from the labelled
+    scoring set, to measure outcomes by group (fairness through unawareness does not remove proxies; the audit shows that). The prediction endpoint therefore does not ask for them.
+D8. **Decision threshold 0.5** for the label, F1, accuracy, selection rate and TPR (configurable per classifier). F1 is for the positive class (>50K). AUC uses the probabilities.
+D9. **Bootstrap:** 1,000 row resamples, fixed seed 42, percentile interval (2.5% / 97.5%), the same resamples reused for every metric. Both numbers are stored in the report.
+D10. **Fairness definitions** (per declared attribute, groups with at least 30 rows, and at least 30 true positives for the TPR; smaller groups are listed as "too small to assess" and excluded):
+     selection rate of a group = share of its rows predicted positive; **selection-rate ratio** = lowest group rate / highest group rate (the "four-fifths rule" compares it with 0.80);
+     **equal-opportunity gap** = highest TPR minus lowest TPR among the groups (TPR = true-positive rate). The check value is the WORST attribute (lowest ratio, largest gap). Bootstrap intervals for both.
+     NO declared sensitive attribute -> both fairness checks are NOT APPLICABLE.
+D11. **Calibration:** 10 equal-width probability bins (reliability curve with counts), expected calibration error (ECE, weighted mean absolute gap), Brier score; ECE gets a bootstrap interval.
+D12. **Drift (PSI):** reference = the TRAINING data distribution (saved in the model metadata: 10 quantile bins per numeric feature, category frequencies for categorical ones); current = the chosen "current" batch.
+     PSI per input feature and for the model's SCORE (predicted probability, 10 bins from the training predictions), smoothing epsilon 1e-4. The check value = the MAXIMUM PSI. Conventional reading is
+     < 0.10 stable, 0.10-0.25 moderate, > 0.25 significant; the check threshold is 0.25 and moderate features are listed in the findings.
+D13. **Thresholds (defaults, in `check_definitions`, editable):** `auc` >= 0.85, `f1` >= 0.65, `accuracy` >= 0.82, `calibration_ece` <= 0.05, `selection_rate_ratio` >= 0.80, `equal_opportunity_gap` <= 0.10,
+     `drift_psi` <= 0.25. Fairness failing on Adult is an expected, legitimate finding, not a bug: do not tune thresholds or models to make it pass.
+D14. **LangSmith is not used for classifier runs** (the scores are exact computations, not LLM judgments); `runs.langsmith_experiment_url` stays null for them.
+D15. **No new paid service and no secrets.** Training and evaluation run locally and in the Engine with no API keys.
+
+# MINIMAL-CHANGE MAP
+New files wherever possible:
+- Engine: `core/tabular_model.py` (load/validate/predict), `app/routers/classify.py`, `scripts/train_classifiers.py`, package `evals/tabular/` (`datasets.py`, `bootstrap.py`, `performance.py`, `calibration.py`, `fairness.py`, `drift.py`,
+  `findings.py`, `runner.py`), folder `classifiers/<slug>/` (`config.yaml`, `model.joblib`, `metadata.json`) for the two models, folder `ml_datasets/` (CSVs + `datasets.json`), tests.
+- Database: `database/migrations/007_tabular_classifiers.sql`.
+- Frontend: `features/playground/TabularPanel.tsx`, `features/test-arena/test-sets/editors/DatasetCaseEditor.tsx`, `features/test-arena/results/ml/*` (metrics table, reliability chart, fairness table, drift table, findings list).
+Existing files you MAY touch, only for the reason given:
+- `engine-bots/app/main.py` (discover classifiers, include the router, startup self-check), `evals/runner.py` (`_PROFILES` gets `classifier`), `core/bot_config.py` only if a classifier needs a shared field (prefer a separate small model in `core/tabular_model.py`).
+- `UI-API/app/schemas.py` (replace `ClassifierCaseIn`), `UI-API/app/models.py` + `routers/runs.py` (new optional `report` column returned by run detail), `routers/test_sets.py` (publish completeness for the dataset case).
+- `frontend`: `types/*` (replace the classifier case/actual types, add `RunReport`, optional `ci` on `CheckResult`), `services/chatService.ts` (remove `classifyDocument` and the classifier mock) and `services/*` (new classifier service), `features/playground/PlaygroundPage.tsx`,
+  `features/test-arena/run-config/RunConfigPage.tsx` (classifier runnable), `features/test-arena/results/ResultsPage.tsx` (show the ML report for classifier runs), `lib/excel.ts`, `lib/format.ts` (unit `number`), `config/classifierLabels.ts` and `services/mock/*` (delete the classifier mock).
+Do NOT change the RAG or conversational bots, their runners, evaluators or prompts.
+
+# TASK
+
+## Part 1: Data, training and the two models (`scripts/train_classifiers.py`, reproducible)
+- Download the original Adult train and test files from the official UCI https location (checksums recorded), clean them (strip whitespace, the trailing "." in the test labels, `?` -> missing), drop `fnlwgt`, `education`, `sex`, `race`
+  from the MODEL features (D7) but keep `sex` and `race` in the scoring CSV for grouping. Train both pipelines on the original TRAIN file with fixed seeds; the original TEST file is the held-out scoring set.
+- Save per classifier: `model.joblib`, `metadata.json` = {slug, display name, task, label names and the positive label, decision threshold, feature schema (name, type, allowed categories or min/max, an example value), sensitive attributes
+  that can be audited, training row count and class balance, **reference distributions for PSI** (D12), training-time metrics, dataset checksums, library versions (scikit-learn, numpy, pandas, python), trained-at, seed, licence/attribution,
+  a model card paragraph (intended use, limits, known fairness caveats), and a small **golden check**: 5 reference rows with the expected probabilities}.
+- Generate the CSVs in `ml_datasets/` (+ `datasets.json` with name, role, rows, sha256, columns, target, declared sensitive attributes, how it was made): `adult_scoring.csv` (the held-out test set with its true labels and `sex`, `race`),
+  `adult_current_stable.csv` (a seeded random sample of rows from the scoring set, no labels needed), `adult_current_shifted.csv` (seeded resample of the scoring set with documented covariate shift: rows weighted toward older age, longer
+  hours per week and higher education-num, so PSI is clearly raised). Keep each file small (a few thousand rows is enough for current batches).
+- Print a training summary (metrics at the threshold, AUC, class balance, file sizes). Also write the README section "How the models and datasets were made".
+
+## Part 2: Serving (`core/tabular_model.py`, `app/routers/classify.py`, discovery in `app/main.py`)
+- Classifiers are discovered from `classifiers/*/config.yaml` like the other bots (the slug equals the folder name; a bad config stops the deploy with a clear message; the slug must not clash with a rag/conversational slug).
+- **Startup self-check:** compare the library versions with `metadata.json`, load the model and re-predict the golden rows; if anything differs, refuse to start that classifier with a clear message (a pickle built under another
+  scikit-learn version must never silently give wrong scores). `/health` lists classifiers.
+- Endpoints: `GET /classify/{slug}/schema` (feature schema, labels, threshold, declared sensitive attributes, model card, versions),
+  `POST /classify/{slug}/predict {features:{...}}` -> `{label, probability, probabilities:{label: p}, modelVersion, latencyMs}`,
+  `POST /classify/{slug}/predict-batch {rows:[{...}]}` (at most 5,000 rows) -> `{probabilities:[p...], labels:[...], latencyMs}`. Strict validation: all feature names present, numeric types and ranges, categories from the allowed list
+  (an unseen category is a 422 with a clear message, never a silent guess); extra fields rejected. Clean JSON errors (404/422/413/503), never a stack trace. CORS as for the other routers. No authentication.
+- The audit treats the classifier as a BLACK BOX over HTTP: it calls only `predict-batch`.
+
+## Part 3: Database (`007_tabular_classifiers.sql`, idempotent, same style as 003-006)
+- Allow unit `number` in `check_definitions` (replace the check constraint safely).
+- Classifier checks for `bot_types.code = 'classifier'`: set `accuracy` to gte 0.82 (label "Accuracy"); insert `auc` (ratio, gte 0.85), `f1` (ratio, gte 0.65), `calibration_ece` (number, lte 0.05), `selection_rate_ratio` (number, gte 0.80),
+  `equal_opportunity_gap` (number, lte 0.10), `drift_psi` (number, lte 0.25); set `is_active = false` for `precision_macro`, `recall_macro`, `f1_macro` (kept for history). Positions in the order above; `latency_p95` stays ignored.
+- `alter table runs add column if not exists report jsonb` (the full classifier report; null for RAG/conversational runs).
+- Registry: insert bots `Adult_LogReg_ML_bot` and `Adult_GBM_ML_bot` (type `classifier`, placeholder `bot_url` of the form `https://placeholder.invalid/classify/adult_logreg/predict`), `on conflict do nothing`; set `is_active = false` for
+  `Doc_Type_Classifier_ML_bot` and `Legacy_Sorter_ML_bot`. If a classifier test set in the old document format exists, leave it untouched; the UI shows it as "legacy, not runnable".
+- Verify queries as comments.
+
+## Part 4: Test sets for classifiers (UI API + frontend)
+- A classifier test set holds ONE "dataset case": `{botType:'classifier', scoringDataset, currentDataset, sensitiveAttributes:[...], notes?}` (replace `ClassifierCaseIn`). It references datasets BY NAME; at publish time the Engine-reported dataset checksums are
+  stored in the case so the set's SHA-256 changes if a dataset changes. `sensitiveAttributes` may be empty (fairness then not applicable) or any of the attributes the scoring dataset declares.
+- Engine: `GET /evals/datasets` lists `ml_datasets/datasets.json` (name, role, rows, sha256, declared sensitive attributes, columns) for the editor.
+- Frontend `DatasetCaseEditor`: choose the scoring dataset and the current dataset (stable or shifted) from the lists, tick the sensitive attributes to audit (none allowed), see rows/checksums. Draft rules, review and publish work as for the other types
+  (the case is complete when a scoring dataset and a current dataset are chosen).
+
+## Part 5: The audit run (`evals/tabular/*`, `evals/runner.py` dispatch)
+`POST /evals/runs {botId, testSetId}` accepts a published classifier set and a classifier bot (400 if the bot's type differs, no `bot_url`, etc., exactly like the other types). The run: load the scoring dataset (verify its sha256 against the case) and
+the current dataset; call the bot's `predict-batch` in chunks of at most 1,000 rows (timeout 60 s each; a failure is an ERROR for every check, counted as FAIL, never a crash); then compute, with plain numpy/scikit-learn:
+1. **Performance** (D3, D8, D9): AUC, F1, accuracy: point estimate + 95% bootstrap interval; confusion matrix at the threshold (reuse the existing `ConfusionMatrix`/`ClassMetrics` shapes); per-class precision/recall.
+2. **Calibration** (D11): reliability bins (mean predicted, observed rate, count), ECE with interval, Brier score.
+3. **Fairness** (D2, D10): per declared attribute and per group: rows, selection rate, TPR; the ratio and gap with intervals; the worst attribute drives the check; groups too small are listed. No attribute -> N/A.
+4. **Drift** (D12): PSI per feature and for the score (current batch scored through `predict-batch`) with the reading (stable / moderate / significant); the check value is the maximum.
+5. **Verdicts** (D3, D13): each check -> pass / fail / not_applicable / error using the interval bound rule; run-level `checks[]` use the existing `CheckResult` shape with the point estimate as `actual` and a new optional `ci: {lower, upper}`; one verdict per check
+   (so `counts` has a single entry); `totals` and `outcome` follow the existing rules (certified only if no check failed; ERROR = FAIL; N/A excluded). Latency p50/p95 = the batch call latencies, information only.
+6. **Plain-language findings** (deterministic templates, no LLM): one sentence per check with the numbers, and for every FAIL a concrete explanation (which group, which feature, which bins moved, how far from the threshold and which bound failed).
+   Examples: "AUC 0.903 (95% CI 0.896-0.910) meets the 0.85 threshold."; "Selection-rate ratio for sex is 0.34: women are predicted >50K 6.9% of the time versus 20.1% for men (threshold 0.80, lower bound 0.31)."; "Drift: the largest shift is `hours-per-week`
+   (PSI 0.41, significant): the share of people working more than 45 hours rose from 12% to 31%."
+7. Store: `runs` as for other types (`outcome`, `checks`, `totals`, latency, `judge_model` null) plus `report` jsonb = {model (metadata summary, versions), datasets (names, rows, sha256), settings (threshold, bootstrap resamples and seed, min group size),
+   performance, confusionMatrix, classMetrics, calibration, fairness (per attribute/group), drift (per feature/bin table), findings, worstErrors (up to 20 misclassified rows with their probability, for inspection), notes}. No per-row `run_case_results`.
+Progress: 0/n -> n/n by phase (loading, scoring, bootstrapping, writing). Run name `ML_<BotName>_YYYYMMDD_HHMMSS`. A restart marks a running run failed (existing behaviour).
+
+## Part 6: Frontend
+- **Playground:** `TabularPanel` replaces `ClassifierPanel`: fetch `GET .../schema` (derive the schema URL from the bot's predict URL), build a form from the feature schema (numeric inputs with ranges, selects for categories), an "Use an example row" button, validation messages,
+  Predict -> label, the probability of the positive class as a bar, both probabilities, latency and the model version; a note that `sex`/`race` are not model inputs; the model card in a collapsible. Clear error states (no endpoint, unreachable, 422 messages from the API).
+- **Test Arena:** classifier runnable in Run Configuration (no cost dialog: nothing paid is called); the results page for a classifier run shows the verdict banner, the check table with an extra "95% CI" column and the bound that decided the verdict, the findings list
+  at the top, the confusion matrix (existing component), a reliability diagram (SVG with the diagonal and the point sizes by bin count), a fairness table per attribute and group (selection rate, TPR, flags, "too small"), a drift table (PSI per feature with a coloured stable/moderate/significant tag
+  and the before/after bins), dataset and model details (checksums, versions, seed, resamples), and the worst-errors table. The case table/drawer is not shown for classifier runs. Values with unit `number` show 3 decimals; `ratio` shows percentages (as now).
+- **Excel report:** Summary (model, datasets, checksums, settings), Per-Check Results (+ CI lower/upper, deciding bound), Calibration, Fairness, Drift, Findings; no Per-Case sheet.
+- Delete the classifier mock completely (D5). Components import only from `@/services`.
+
+## Part 7: Tests
+- Engine (pytest, no network; unit tests use tiny synthetic data): bootstrap (seeded, reproducible, interval brackets the estimate; a known case such as AUC of perfect/random scores); each metric against hand-computed values and against scikit-learn;
+  calibration (perfectly calibrated vs over-confident scores, ECE and bins); fairness (hand-made groups: ratio, gap, small-group exclusion, two attributes with the worst one winning, NO attribute -> not applicable); PSI (identical data -> ~0, known shift, categorical buckets,
+  epsilon, score PSI); the verdict rule (a point estimate that passes but a lower bound that fails -> FAIL; upper-bound rule for lower-is-better); templated findings (numbers and group names present, a pass and a fail variant); the endpoints (schema, predict, predict-batch limits,
+  every validation failure, unseen category -> 422, extra fields -> 422); the startup self-check (version mismatch or a wrong golden prediction refuses to load); start validation (classifier set + classifier bot ok; RAG bot with a classifier set rejected; no bot_url; unpublished; dataset checksum
+  mismatch -> clear error); a bot failure during batch scoring -> every check ERROR; the RAG and conversational tests pass UNCHANGED.
+- A real (not mocked) end-to-end test on a scratch Postgres: migration 007 twice; run `train_classifiers.py` (it needs the internet once; skip with a clear message if offline; cache the UCI download); start the Engine with both classifiers; create a classifier test set through the UI API; run it for BOTH bots
+  through the real runner with the bot being the engine's own `/classify` endpoints; read `/api/v1/runs/{id}`; report the real numbers (AUC, F1, accuracy with intervals, ECE, fairness by sex and race, PSI for the stable and the shifted batch).
+- UI API: the dataset case validates and publishes; the old classifier case shape is rejected; run detail returns `report`.
+- Frontend (vitest): the schema-driven form (fields, validation, example row), `number` unit formatting, the CI column, Excel sheets, the dataset editor; `npm run build`. A browser test of the Playground form and of the classifier results page against the real stack.
+
+## Part 8: Docs
+`engine-bots/README.md` (the two models, how they were trained, the endpoints, every metric definition, the verdict rule, the fairness/drift/calibration definitions and caveats, how to retrain), `database/README.md` (007), `frontend/EXPLAIN.txt`, `AI_LOG.md`.
+The README must state the limits honestly: Adult is a 1994 census sample and the income label is a proxy; fairness here is statistical group fairness on two declared attributes; the shifted batch is synthetic; PSI thresholds are conventions.
+
+# SPECIAL INSTRUCTIONS
+1. Minimal change, modular, pure functions for the maths, no dead code, no refactor of the RAG/conversational code. Reproducibility: seeds, checksums and library versions are recorded and shown.
+2. No secrets. Parameterized SQL only. Validate all input; limit request sizes; never `eval`, never load an untrusted pickle (only the model files in the repo, after the version self-check).
+3. Audit rules stay as stated. A model/endpoint failure is an ERROR (counted as FAIL), never a silent pass. Not applicable is never shown as 0.
+4. State every number you report from a real run; do not tune models or thresholds to get a nicer verdict.
+5. If anything here conflicts with the code or a library's documentation, prefer the documentation for API details and the code's conventions for style, and say so in the summary.
+
+# SCOPE BOUNDARY
+No other datasets, no model comparison view, no hyperparameter search, no LLM involvement, no authentication, no deployment, no new env variables, no change to RAG/conversational bots.
+
+# EXPECTED OUTPUT
+1. The training script, the two model artifacts + metadata, the generated CSVs, the serving code, the audit package, migration 007, the UI API and frontend changes, tests, docs.
+2. Test results for all suites, and the REAL audit numbers for both models (with intervals), fairness by sex and race, calibration and PSI for the stable and shifted batches.
+3. A short summary: files created/changed (why), decisions and deviations, the manual steps left.
+
+# ============================================================
+# APPENDIX: MANUAL STEPS (for the human, not the agent)
+# ============================================================
+1. Supabase SQL Editor: run `007_tabular_classifiers.sql`; verify `select check_id, threshold, unit from check_definitions c join bot_types t using (bot_type_id) where t.code = 'classifier' and is_active;`.
+2. Commit the model artifacts and CSVs (they are small and public); redeploy the Engine, UI API and frontend. Watch the Engine's deploy log: it must report both classifiers loaded (the self-check protects against a library-version mismatch).
+3. Set the bot URLs: update bots set bot_url = 'https://<engine-url>/classify/adult_logreg/predict' where bot_name = 'Adult_LogReg_ML_bot'; (same for `adult_gbm` / `Adult_GBM_ML_bot`).
+4. Playground -> ML -> pick a bot -> "Use an example row" -> Predict. Test Arena -> new classifier test set (pick the scoring dataset, the shifted current dataset, tick sex and race) -> publish -> Run -> read the report.

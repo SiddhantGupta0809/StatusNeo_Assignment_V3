@@ -17,6 +17,8 @@ from evals.aggregate import INFORMATIONAL_CHECKS, aggregate_run
 from evals.evaluators import BotOutput, CaseInput, evaluate_case
 from evals.judge import JsonLLM
 from evals.langsmith_backend import EvalBackend
+from evals.tabular import datasets as tabular_datasets
+from evals.tabular import runner as tabular_runner
 
 log = logging.getLogger("engine.evals.runner")
 BOT_TIMEOUT_S = 60
@@ -35,6 +37,7 @@ class RunRequestError(Exception):
 _PROFILES = {
     "rag": ("RAG", "judge", None),  # executed by execute_run below
     "conversational": ("CONV", "judge_conversation", conversation_runner.execute_run),
+    "classifier": ("ML", None, tabular_runner.execute_run),  # exact computations: no judge prompt, no LangSmith, no OpenAI key
 }
 
 
@@ -194,7 +197,7 @@ def execute_run(pool, *, run_id: uuid.UUID, bot: dict, test_set: dict, definitio
 
 def start_run(pool, settings: Settings, bot_id: str, test_set_id: str, *, backend_factory: Callable[[Settings], EvalBackend],
               llm_factory: Callable[[Settings], JsonLLM], post: Callable = httpx.post, background: bool = True,
-              now: Callable[[], datetime] = datetime.now) -> tuple[str, str]:
+              now: Callable[[], datetime] = datetime.now, get: Callable = httpx.get) -> tuple[str, str]:
     """Validate, create the run row and start the background execution. Returns (run_id, name)."""
     if not str(bot_id).isdigit():
         raise RunRequestError(404, "Bot not found")
@@ -202,22 +205,23 @@ def start_run(pool, settings: Settings, bot_id: str, test_set_id: str, *, backen
         set_uuid = uuid.UUID(test_set_id)
     except ValueError:
         raise RunRequestError(404, "Test set not found") from None
-    if not settings.langsmith_api_key:
-        raise RunRequestError(503, "LANGSMITH_API_KEY is not set on the Engine, so runs are disabled.")
-    if not settings.openai_api_key:
-        raise RunRequestError(503, "OPENAI_API_KEY is not set on the Engine, so runs are disabled.")
 
     with pool.connection() as conn:
         bot = store.get_bot(conn, int(bot_id))
         if bot is None:
             raise RunRequestError(404, "Bot not found")
         if bot["bot_type"] not in _PROFILES:
-            raise RunRequestError(400, "Only RAG and conversational bots can be run for now. Other bot types are coming soon.")
+            raise RunRequestError(400, "Only RAG, conversational and classifier bots can be run for now. Other bot types are coming soon.")
         prefix, judge_prompt_name, executor = _PROFILES[bot["bot_type"]]
-        try:  # fail up front, not halfway through a run
-            prompts.load(judge_prompt_name)
-        except prompts.PromptError as exc:
-            raise RunRequestError(500, str(exc)) from None
+        if judge_prompt_name is not None:  # judged runs need the eval services; a classifier run needs none of them
+            if not settings.langsmith_api_key:
+                raise RunRequestError(503, "LANGSMITH_API_KEY is not set on the Engine, so runs are disabled.")
+            if not settings.openai_api_key:
+                raise RunRequestError(503, "OPENAI_API_KEY is not set on the Engine, so runs are disabled.")
+            try:  # fail up front, not halfway through a run
+                prompts.load(judge_prompt_name)
+            except prompts.PromptError as exc:
+                raise RunRequestError(500, str(exc)) from None
         if not bot["bot_url"]:
             raise RunRequestError(400, "This bot has no endpoint URL yet. Set bots.bot_url first.")
         test_set = store.get_test_set(conn, set_uuid)
@@ -234,16 +238,27 @@ def start_run(pool, settings: Settings, bot_id: str, test_set_id: str, *, backen
         if not definitions:
             raise RunRequestError(500, "No check definitions are configured for this bot type.")
 
+        if bot["bot_type"] == "classifier":
+            try:  # a classifier set is ONE dataset case; its datasets must still be the ones the case recorded
+                tabular_datasets.resolve_case(test_set["cases"][0])
+            except tabular_datasets.DatasetError as exc:
+                raise RunRequestError(409, str(exc)) from None
+
         name = run_name(bot["bot_name"], now(), prefix)
         suffix = 2
         while store.run_name_exists(conn, name if suffix == 2 else f"{name}_{suffix - 1}"):
             suffix += 1
         name = name if suffix == 2 else f"{name}_{suffix - 1}"
-        run_id = store.create_run(conn, name=name, bot=bot, test_set=test_set, total=len(test_set["cases"]),
-                                  judge_model=settings.judge_model)
+        judged = judge_prompt_name is not None
+        run_id = store.create_run(conn, name=name, bot=bot, test_set=test_set,
+                                  total=len(test_set["cases"]) if judged else tabular_runner.PROGRESS_STEPS,
+                                  judge_model=settings.judge_model if judged else None)
 
-    args = dict(run_id=run_id, bot=bot, test_set=test_set, definitions=definitions, settings=settings,
-                backend=backend_factory(settings), llm=llm_factory(settings), name=name, post=post)
+    args = dict(run_id=run_id, bot=bot, test_set=test_set, definitions=definitions, settings=settings, name=name, post=post)
+    if judged:
+        args.update(backend=backend_factory(settings), llm=llm_factory(settings))
+    else:
+        args["get"] = get
     run = executor or execute_run
     if background:
         threading.Thread(target=run, args=(pool,), kwargs=args, daemon=True, name=f"run-{name}").start()

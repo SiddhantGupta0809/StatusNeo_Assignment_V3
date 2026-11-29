@@ -4,7 +4,8 @@ import type { BotType } from './bot';
 export type Verdict = 'pass' | 'fail' | 'not_applicable' | 'error';
 
 export type Comparator = 'gte' | 'lte';
-export type CheckUnit = 'ratio' | 'ms';
+/** `ratio` is shown as a percentage, `ms` as milliseconds, `number` as a plain value with 3 decimals (ECE, PSI, fairness ratios). */
+export type CheckUnit = 'ratio' | 'ms' | 'number';
 
 export interface CheckDefinition {
   id: string;
@@ -40,4 +41,8 @@ export interface CheckResult {
   actual: number | null;
   status: Verdict; // 'pass' | 'fail' | 'not_applicable' at summary level
   counts: VerdictCounts;
+  /** Classifier runs: the 95% bootstrap interval around `actual` (absent for checks without one, such as drift). */
+  ci?: { lower: number; upper: number } | null;
+  /** Classifier runs: which value decided the verdict (the interval's lower or upper bound, or the point value). */
+  decidedBy?: 'lower' | 'upper' | 'point';
 }

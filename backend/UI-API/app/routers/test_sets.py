@@ -72,7 +72,7 @@ def _incomplete(case: TestCase, bot_type: str) -> bool:
                     and all(filled(s.get("document")) for s in p.get("expectedSources", [])))
     if bot_type == "conversational":
         return not (filled(p.get("title")) and all(filled(t.get("user")) and filled(t.get("expectedBehaviour")) for t in p.get("turns", [])))
-    return not (filled(p.get("documentText")) and filled(p.get("expectedLabel")))
+    return not all(filled(p.get(k)) for k in ("scoringDataset", "scoringChecksum", "currentDataset", "currentChecksum"))  # classifier: the two datasets are chosen
 
 
 def _touch(session: Session, ts: TestSet) -> None:
@@ -153,6 +153,8 @@ def add_case(test_set_id: str, body: CaseIn, session: Session = Depends(get_sess
     ts = _load(session, test_set_id)
     _editable(ts)
     _check_type(ts, body)
+    if ts.bot_type.code == "classifier" and ts.cases:
+        raise HTTPException(409, "A classifier test set holds exactly one dataset case. Edit that case instead.")
     reviewed = body.reviewed if body.reviewed is not None else body.origin == "human"
     case = TestCase(test_set_id=ts.test_set_id, position=len(ts.cases), origin=body.origin,
                     reviewed=reviewed, payload=_payload(body))

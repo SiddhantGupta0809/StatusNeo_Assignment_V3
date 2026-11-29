@@ -118,3 +118,15 @@ def test_a_refused_ask_still_returns_the_retrieved_candidates(client, rec):
     rec.hits = [make_hit(1, 0.1)]
     body = client.post("/rag/company_hr_policy/ask", json={"message": "weather?", "includeContext": True}).json()
     assert body["refused"] is True and body["context"] == [] and body["retrieved"][0]["similarity"] == 0.1
+
+
+def test_the_dataset_catalogue_is_listed_for_the_editor_without_file_names(api):
+    client, _ = api
+    res = client.get("/evals/datasets")
+    assert res.status_code == 200
+    by = {d["name"]: d for d in res.json()}
+    assert {"adult_scoring", "adult_current_stable", "adult_current_shifted"} <= set(by)
+    scoring = by["adult_scoring"]
+    assert scoring["role"] == "scoring" and scoring["rows"] == 16281 and len(scoring["sha256"]) == 64
+    assert scoring["sensitiveAttributes"] == ["sex", "race"] and "income" in scoring["columns"]
+    assert all("file" not in d for d in by.values()) and by["adult_current_stable"]["sensitiveAttributes"] == []

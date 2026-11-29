@@ -65,5 +65,6 @@ export const apiPut = <T>(path: string, json: unknown) => request<T>('api', 'PUT
 export const apiDelete = (path: string) => request<void>('api', 'DELETE', path);
 
 // ---- Engine
+export const engineGet = <T>(path: string) => request<T>('engine', 'GET', path);
 export const enginePost = <T>(path: string, json?: unknown) => request<T>('engine', 'POST', path, { json });
 export const enginePostForm = <T>(path: string, form: FormData) => request<T>('engine', 'POST', path, { form });

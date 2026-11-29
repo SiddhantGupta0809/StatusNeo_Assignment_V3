@@ -44,7 +44,9 @@ check.ts                Verdict ('pass' | 'fail' | 'not_applicable' | 'error'), 
                         thresholds config shape, and run-level CheckResult.
 run.ts                  Run, per-case results, evidence, bot-type-specific actual outputs,
                         confusion matrix, latency (p50/p95 only), run config and progress.
-chat.ts                 Chat messages/replies and classifier input/prediction shapes.
+chat.ts                 Chat messages/replies.
+classifier.ts           Tabular classifier: feature schema, prediction, dataset catalogue and the RunReport (performance, calibration,
+                        fairness, drift, findings, worst errors) stored with a classifier run.
 report.ts               Report rows and the Reports filter shape.
 index.ts                Re-exports everything so code can write: import { Run } from '@/types'.
 
@@ -54,16 +56,14 @@ src/config/  (CONFIGURATION, NOT CODE)
 thresholds.config.json  Per-bot-type list of checks and pass thresholds. EDIT THIS to change what
                         "certified" means. Keyed by rag / conversational / classifier.
 botTypes.ts             Display labels and descriptions for each bot type.
-classifierLabels.ts     The label set (Invoice, Resume, Contract, Policy) used by classifier cases.
 
 
 src/services/  (THE ONLY DATA LAYER - swap these for real HTTP calls later)
 ---------------------------------------------------------------------------
 index.ts                The single import surface components are allowed to use.
-delay.ts                Simulates network latency and deep-copies results so callers cannot
-                        mutate the mock "database".
 botService.ts           getBots(type) and getBot(id): the registry of bots.
-chatService.ts          sendMessage() for RAG/Conversational bots, classifyDocument() for classifiers.
+chatService.ts          sendMessage() for RAG/Conversational bots.
+classifierService.ts    getClassifierSchema / predictRow (the tabular model's own endpoint) and getDatasets (Engine catalogue).
 thresholdService.ts     getThresholds(type): returns the checks for one bot type from the config file.
 testSetService.ts       List/get/create test sets, create a new version, add/update cases,
                         mark a case reviewed, publish. ENFORCES the rules: published sets are
@@ -138,13 +138,14 @@ AppShell.tsx            Sidebar navigation (mobile: collapsible menu), skip link
 
 src/features/playground/  (TAB 1)
 ---------------------------------
-PlaygroundPage.tsx      Picks the bot, then shows the chat or classifier panel.
+PlaygroundPage.tsx      Picks the bot, then shows the chat or the tabular classifier panel.
 ChatPanel.tsx           Chat window: history, input, send, typing indicator, clear button, endpoint.
 useChat.ts              Chat state and the send logic for one bot.
 MessageBubble.tsx       One message with latency (and citations for RAG).
 CitationList.tsx        Source document + page chips for RAG answers.
 TypingIndicator.tsx     Animated "bot is typing" dots.
-ClassifierPanel.tsx     Text area / file upload; shows label, confidence, top-3 and latency.
+TabularPanel.tsx        Form built from the model's schema (numbers, selects), example row, validation, label + probability + latency.
+tabularForm.ts          Pure form logic (empty/example values, validation, request body) with tests.
 EndpointLine.tsx        Shows the bot's (mocked) endpoint URL.
 
 
@@ -164,7 +165,8 @@ TestArenaLayout.tsx     Shared header and the three sub-tabs (Test Sets, Run Con
  editors/TestCaseEditor.tsx          Picks the right editor from the case's bot type.
  editors/RagCaseEditor.tsx           Question, expected answer, expected source(s)/page(s).
  editors/ConversationalCaseEditor.tsx Multi-turn script with a rubric per turn.
- editors/ClassifierCaseEditor.tsx    Document text/file and expected label.
+ editors/DatasetCaseEditor.tsx       Classifier case: scoring dataset, current dataset, sensitive attributes to audit (none allowed).
+ editors/datasetCase.ts              Pure helpers (choose dataset + checksum, toggle attribute, completeness, changed datasets).
  editors/types.ts                    Shared editor props (value, onChange, readOnly).
 
  run-config/  (2b Run Configuration)
@@ -180,12 +182,15 @@ TestArenaLayout.tsx     Shared header and the three sub-tabs (Test Sets, Run Con
  CheckSummaryTable.tsx     Check, threshold, actual, pass/fail, and a "Show N failing" button (click 1).
  LatencyCard.tsx           p50 and p95 only.
  ConfusionMatrix.tsx       Classifier-only matrix and per-class precision/recall/F1.
+ MlResults.tsx             Results of a classifier run (no case table or drawer): findings, check table with 95% CI, confusion matrix,
+                           reliability diagram, fairness, drift, worst errors, model and dataset details.
+ ml/                       FindingsList, MlCheckTable, ReliabilityChart (SVG), FairnessTable, DriftTable, WorstErrorsTable, ModelDetails, mlFormat.ts.
  CaseResultsTable.tsx      One row per case x check: verdict, reason, evidence pointer, filters
                            (failures only, by check); "View evidence" opens the drawer (click 2).
  CaseDetailDrawer.tsx      Input, expected, actual, selected check, reason, highlighted evidence;
                            body layout switches by bot type.
  EvidenceBlock.tsx         Evidence (response excerpt / retrieved chunk / log line) with highlight.
- details/RagCaseDetail.tsx, ConversationalCaseDetail.tsx, ClassifierCaseDetail.tsx
+ details/RagCaseDetail.tsx, ConversationalCaseDetail.tsx
                            Per-bot-type drawer layouts that mirror the test case formats.
  details/Pair.tsx          Side-by-side "Expected vs Actual" layout helper.
 
@@ -225,11 +230,16 @@ services/botChatService.ts    real POST to a bot's endpoint (message + last 20 t
 features/test-arena/test-sets/GenerateConversationsModal.tsx  paste policy text (no file) -> LLM writes test conversations.
 lib/retrieval.ts            helpers for the retrieved-chunks panel (sent-to-model ids, page labels, snippets).
 features/playground/RetrievedChunksPanel.tsx  RAG answers show the chunks that were retrieved (rank, similarity, page, section, text) and which reached the model.
-services/chatService.ts     RAG and conversational bots now call their real endpoint (RAG with includeContext); only the classifier is still canned.
+services/chatService.ts     RAG and conversational bots call their real endpoint (RAG with includeContext).
 lib/runCost.ts              countBotCalls: how many times a run calls the bot (one per turn) for the cost confirmation.
 features/test-arena/results/details/ConversationalCaseDetail.tsx  the conversation turn by turn: rubric vs reply, Answered/Refused, intent, sources, latency, failed turn.
 lib/format.ts               formatLatency: latency is always shown as "p50 / p95", information only (never a check, never an average).
 lib/excel.ts                adds the "Case Details" sheet (input, expected, bot output, citations, every check, context).
 test/fixtures.ts            a completed RAG run used by the Excel tests.
-The old in-memory mock store, run builder and mock bot service were removed. services/mock/ now only holds the
-Playground chat replies.
+The old in-memory mock store, run builder and mock bot service were removed, and so was the document-classifier mock (services/mock/ is gone).
+
+CLASSIC ML AUDIT (tabular classifier)
+lib/format.ts               unit 'number' shows 3 decimals (ECE, PSI, fairness); formatInterval for the "95% CI" column.
+lib/excelMl.ts              classifier workbook: Summary, Per-Check Results (CI lower/upper, deciding bound), Calibration, Fairness, Drift, Findings; no per-case sheet.
+types/check.ts              CheckResult has an optional ci {lower, upper} and decidedBy ('lower' | 'upper' | 'point').
+RunConfigPage.tsx           a classifier is runnable; no cost dialog because nothing paid is called.

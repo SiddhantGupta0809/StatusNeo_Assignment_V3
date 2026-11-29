@@ -1,0 +1,8 @@
+# sensitive_attributes are audited, NOT model inputs
+slug: adult_gbm
+display_name: 'Adult income: gradient boosting'
+bot_name: Adult_GBM_ML_bot
+threshold: 0.5
+sensitive_attributes:
+- sex
+- race

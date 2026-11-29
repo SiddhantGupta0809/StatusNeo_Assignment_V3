@@ -359,8 +359,8 @@ def test_a_backend_crash_marks_the_run_failed(db):
 
 def test_conversational_start_validation(db):
     saved, state = db
-    state["bot"]["bot_type"] = "classifier"
-    with pytest.raises(runner.RunRequestError, match="Only RAG and conversational") as e:
+    state["bot"]["bot_type"] = "agent"  # a type that cannot be run yet
+    with pytest.raises(runner.RunRequestError, match="Only RAG, conversational and classifier") as e:
         start(db)
     assert e.value.status == 400
     state["bot"]["bot_type"] = "rag"  # a RAG bot cannot run a conversational set

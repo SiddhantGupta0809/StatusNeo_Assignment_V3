@@ -9,6 +9,6 @@ export function newTestCase(botType: BotType, id: string): TestCase {
     case 'conversational':
       return { ...base, botType, title: '', expectsRefusal: false, turns: [{ user: '', expectedBehaviour: '' }] };
     case 'classifier':
-      return { ...base, botType, documentText: '', expectedLabel: '' };
+      return { ...base, botType, scoringDataset: '', scoringChecksum: '', currentDataset: '', currentChecksum: '', sensitiveAttributes: [] };
   }
 }

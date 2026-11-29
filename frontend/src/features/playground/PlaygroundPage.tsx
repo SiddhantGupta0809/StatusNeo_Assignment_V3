@@ -9,7 +9,7 @@ import { Card, CardContent } from '@/components/ui/Card';
 import { getBot } from '@/services';
 import { useAsync } from '@/hooks/useAsync';
 import { ChatPanel } from './ChatPanel';
-import { ClassifierPanel } from './ClassifierPanel';
+import { TabularPanel } from './TabularPanel';
 
 export function PlaygroundPage() {
   const [botType, setBotType] = useState<BotType | ''>('');
@@ -29,7 +29,7 @@ export function PlaygroundPage() {
       {botId && bot.error && <ErrorState message={bot.error} onRetry={bot.reload} />}
       {bot.data && botId && !bot.loading && (
         bot.data.type === 'classifier'
-          ? <ClassifierPanel key={bot.data.id} bot={bot.data} />
+          ? <TabularPanel key={bot.data.id} bot={bot.data} />
           : <ChatPanel key={bot.data.id} bot={bot.data} />
       )}
       {bot.data && botId && !bot.loading && <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><MessagesSquare className="h-3.5 w-3.5" aria-hidden />{bot.data.description}</p>}

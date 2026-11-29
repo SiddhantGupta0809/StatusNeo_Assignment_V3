@@ -40,7 +40,7 @@ class CheckDefinitionOut(CamelModel):
     description: str
     comparator: Literal["gte", "lte"]
     threshold: float
-    unit: Literal["ratio", "ms"]
+    unit: Literal["ratio", "ms", "number"]
 
 
 class SourceRef(CamelModel):
@@ -76,10 +76,16 @@ class ConversationalCaseIn(_CaseBase):
 
 
 class ClassifierCaseIn(_CaseBase):
+    """A classifier test set holds ONE dataset case: which labelled dataset to score, which current batch to compare for drift, which
+    declared sensitive attributes to audit (none = fairness not applicable). The checksums are the ones the Engine reported when the datasets were chosen."""
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")  # the old document-classifier shape is rejected
     bot_type: Literal["classifier"]
-    document_text: str = Field(default="")
-    file_name: str | None = None
-    expected_label: str = Field(default="")
+    scoring_dataset: str = Field(default="", max_length=100)
+    scoring_checksum: str = Field(default="", max_length=64)
+    current_dataset: str = Field(default="", max_length=100)
+    current_checksum: str = Field(default="", max_length=64)
+    sensitive_attributes: list[Annotated[str, Field(min_length=1, max_length=50)]] = Field(default_factory=list, max_length=20)
+    notes: str = Field(default="", max_length=2000)
 
 
 CaseIn = Annotated[Union[RagCaseIn, ConversationalCaseIn, ClassifierCaseIn], Field(discriminator="bot_type")]

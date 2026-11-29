@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { countVerdicts, overallOutcome, passRate, totalFailures, buildCheckResult } from './verdict';
 import { percentile } from './stats';
-import { accuracy, buildConfusionMatrix, classMetrics, macroAverage } from './metrics';
 
 describe('audit rules', () => {
   it('counts ERROR as a failure in totals', () => {
@@ -28,23 +27,10 @@ describe('audit rules', () => {
   });
 });
 
-describe('stats & metrics', () => {
+describe('stats', () => {
   it('computes nearest-rank percentiles', () => {
     expect(percentile([100, 200, 300, 400], 50)).toBe(200);
     expect(percentile([100, 200, 300, 400], 95)).toBe(400);
     expect(percentile([], 95)).toBe(0);
-  });
-
-  it('treats errored predictions as misses for recall and accuracy', () => {
-    const m = buildConfusionMatrix(['A', 'B'], [
-      { expected: 'A', predicted: 'A' },
-      { expected: 'B', predicted: 'B' },
-      { expected: 'B', predicted: null },
-    ]);
-    expect(accuracy(m)).toBeCloseTo(2 / 3);
-    const rows = classMetrics(m);
-    expect(rows[1].recall).toBeCloseTo(0.5);
-    expect(rows[1].precision).toBe(1);
-    expect(macroAverage(rows, 'recall')).toBeCloseTo(0.75);
   });
 });

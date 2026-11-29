@@ -1,5 +1,6 @@
 import type { BotType } from './bot';
 import type { CheckResult, Verdict, VerdictCounts } from './check';
+import type { RunReport } from './classifier';
 import type { SourceRef, TestCase } from './testCase';
 
 export interface Evidence {
@@ -72,14 +73,7 @@ export interface ConversationalActual {
   turns?: ConversationTurnResult[];
   error?: string;
 }
-export interface ClassifierActual {
-  botType: 'classifier';
-  /** `null` when the model call errored and produced no label. */
-  predictedLabel: string | null;
-  confidence: number | null;
-  top3: { label: string; score: number }[];
-}
-export type ActualOutput = RagActual | ConversationalActual | ClassifierActual;
+export type ActualOutput = RagActual | ConversationalActual;
 
 export interface CaseResult {
   caseId: string;
@@ -141,9 +135,8 @@ export interface Run {
   latency: LatencySummary;
   totals: VerdictCounts;
   caseResults: CaseResult[];
-  /** Classifier runs only. */
-  confusionMatrix?: ConfusionMatrix;
-  classMetrics?: ClassMetrics[];
+  /** Classifier runs only: the full audit report (there are no per-case results). `null` for the other bot types. */
+  report?: RunReport | null;
 }
 
 export interface RunSummary {

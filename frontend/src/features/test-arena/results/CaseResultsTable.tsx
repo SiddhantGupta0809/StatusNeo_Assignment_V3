@@ -21,7 +21,7 @@ interface Props {
 
 const caseHeadline = (c: CaseResult): string => {
   const t = c.testCase;
-  return t.botType === 'rag' ? t.question : t.botType === 'conversational' ? t.title : `${t.expectedLabel}: ${t.documentText.slice(0, 60)}…`;
+  return t.botType === 'rag' ? t.question : t.botType === 'conversational' ? t.title : t.scoringDataset;
 };
 
 /** Long-format table: one row per (case, check) so every check on every case shows a verdict, reason and evidence pointer. */

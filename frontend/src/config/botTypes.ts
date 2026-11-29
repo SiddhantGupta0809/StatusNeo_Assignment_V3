@@ -10,5 +10,5 @@ export interface BotTypeMeta {
 export const BOT_TYPE_META: Record<BotType, BotTypeMeta> = {
   rag: { label: 'RAG Chatbot', short: 'RAG', description: 'Answers questions from a document knowledge base.' },
   conversational: { label: 'Conversational Chatbot', short: 'Conversational', description: 'General multi-turn assistant.' },
-  classifier: { label: 'Document Classifier', short: 'Classifier', description: 'Classifies documents into labels.' },
+  classifier: { label: 'ML Model (tabular classifier)', short: 'ML', description: 'A classic ML model that predicts a label from a row of features.' },
 };

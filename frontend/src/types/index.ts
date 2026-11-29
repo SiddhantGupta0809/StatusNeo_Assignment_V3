@@ -5,3 +5,4 @@ export * from './check';
 export * from './run';
 export * from './chat';
 export * from './report';
+export * from './classifier';

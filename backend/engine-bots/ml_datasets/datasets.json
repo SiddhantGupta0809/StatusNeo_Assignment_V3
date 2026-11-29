@@ -1,0 +1,79 @@
+[
+  {
+    "name": "adult_scoring",
+    "role": "scoring",
+    "rows": 16281,
+    "labelled": true,
+    "target": "income",
+    "positiveLabel": ">50K",
+    "sensitiveAttributes": [
+      "sex",
+      "race"
+    ],
+    "description": "The UCI Adult held-out test file (the models never saw it), with true labels and the sensitive attributes.",
+    "source": "UCI Adult (Census Income), Becker & Kohavi 1996, CC BY 4.0, https://archive.ics.uci.edu/dataset/2/adult",
+    "file": "adult_scoring.csv",
+    "sha256": "6e0307ae41093e27d05691ecb8d53396d7fc6572dcffc50c481606cc464f280a",
+    "columns": [
+      "age",
+      "workclass",
+      "education-num",
+      "marital-status",
+      "occupation",
+      "relationship",
+      "capital-gain",
+      "capital-loss",
+      "hours-per-week",
+      "native-country",
+      "sex",
+      "race",
+      "income"
+    ]
+  },
+  {
+    "name": "adult_current_stable",
+    "role": "current",
+    "rows": 3000,
+    "labelled": false,
+    "sensitiveAttributes": [],
+    "description": "3,000 rows drawn at random from the scoring set: the same population, so drift should be near zero.",
+    "source": "UCI Adult (Census Income), Becker & Kohavi 1996, CC BY 4.0, https://archive.ics.uci.edu/dataset/2/adult",
+    "file": "adult_current_stable.csv",
+    "sha256": "4c1f6a31b6d4519f976121b7642d738e41fd1727527f169e0174e2e2b984ebdc",
+    "columns": [
+      "age",
+      "workclass",
+      "education-num",
+      "marital-status",
+      "occupation",
+      "relationship",
+      "capital-gain",
+      "capital-loss",
+      "hours-per-week",
+      "native-country"
+    ]
+  },
+  {
+    "name": "adult_current_shifted",
+    "role": "current",
+    "rows": 3000,
+    "labelled": false,
+    "sensitiveAttributes": [],
+    "description": "3,000 rows drawn from the scoring set with weights exp(0.04*(age-38) + 0.06*(hours-40) + 0.25*(education-num-10)): synthetic covariate shift toward older, longer-hours, more-educated people, so PSI is clearly raised.",
+    "source": "UCI Adult (Census Income), Becker & Kohavi 1996, CC BY 4.0, https://archive.ics.uci.edu/dataset/2/adult",
+    "file": "adult_current_shifted.csv",
+    "sha256": "086a86b367ad6989f3f9ea6cbe8301370f414ffd6b243657aa224c9121425f41",
+    "columns": [
+      "age",
+      "workclass",
+      "education-num",
+      "marital-status",
+      "occupation",
+      "relationship",
+      "capital-gain",
+      "capital-loss",
+      "hours-per-week",
+      "native-country"
+    ]
+  }
+]

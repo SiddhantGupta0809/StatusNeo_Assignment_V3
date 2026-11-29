@@ -1,5 +1,6 @@
 type XLSXModule = typeof import('xlsx');
 import type { ConversationalActual, ConversationalTestCase, Run } from '@/types';
+import { buildMlWorkbook } from './excelMl';
 import { formatScore, formatThreshold, formatLatency } from './format';
 import { totalFailures } from './verdict';
 import { BOT_TYPE_META } from '@/config/botTypes';
@@ -36,10 +37,10 @@ function buildCaseDetails(run: Run): (string | number)[][] {
     const t = cr.testCase;
     const a = cr.actual;
     const conv = t.botType === 'conversational' && a.botType === 'conversational' ? conversationCells(t, a) : undefined;
-    const input = conv?.input ?? (t.botType === 'rag' ? t.question : t.botType === 'conversational' ? t.title : t.documentText);
-    const expected = conv?.expected ?? (t.botType === 'rag' ? t.expectedAnswer : t.botType === 'conversational' ? t.turns.map((x) => x.expectedBehaviour).join('\n') : t.expectedLabel);
+    const input = conv?.input ?? (t.botType === 'rag' ? t.question : t.botType === 'conversational' ? t.title : '');
+    const expected = conv?.expected ?? (t.botType === 'rag' ? t.expectedAnswer : t.botType === 'conversational' ? t.turns.map((x) => x.expectedBehaviour).join('\n') : '');
     const expectedSources = t.botType === 'rag' ? sources(t.expectedSources) : (conv?.sourceText ?? '');
-    const output = conv?.output ?? (a.botType === 'rag' ? (a.error ? `(bot call failed) ${a.error}` : a.answer) : a.botType === 'conversational' ? a.replies.join('\n') : (a.predictedLabel ?? '(no prediction)'));
+    const output = conv?.output ?? (a.botType === 'rag' ? (a.error ? `(bot call failed) ${a.error}` : a.answer) : a.replies.join('\n'));
     const citations = conv?.citations ?? (a.botType === 'rag' ? (a.citations.length ? a.citations.map((c) => `${c.document} p.${c.page}${c.policyId ? ` (${c.policyId})` : ''}`).join('; ') : 'None') : '');
     const refused = conv?.refused ?? (a.botType === 'rag' ? (a.refused ? 'Yes' : 'No') : '');
     const context = a.botType === 'rag' ? a.retrievedChunks.map((c, i) => `[${i + 1}] ${c.document} p.${c.page}\n${c.text}`).join('\n\n') : '';
@@ -54,6 +55,7 @@ function buildCaseDetails(run: Run): (string | number)[][] {
 
 /** Pure function: Run -> workbook. Kept separate from the download side effect so it is easy to test. */
 export function buildRunWorkbook(XLSX: XLSXModule, run: Run) {
+  if (run.botType === 'classifier') return buildMlWorkbook(XLSX, run); // no per-case sheets: the audit report has its own
   const summary = [
     ['Report', run.name],
     ['Bot type', BOT_TYPE_META[run.botType].label],

@@ -4,6 +4,11 @@ import json
 
 import pytest
 
+DATASET_CASE = {
+    "botType": "classifier", "scoringDataset": "adult_scoring", "scoringChecksum": "a" * 64, "currentDataset": "adult_current_shifted",
+    "currentChecksum": "b" * 64, "sensitiveAttributes": ["sex", "race"], "notes": "demo",
+}
+
 RAG_CASE = {
     "botType": "rag", "question": "How many sick days?", "expectedAnswer": "12 days per year.",
     "expectedSources": [{"document": "Handbook.pdf", "page": 14}],
@@ -50,8 +55,7 @@ def test_human_cases_start_reviewed_and_llm_cases_do_not(client):
 
 def test_case_must_match_the_set_bot_type_and_be_valid(client):
     ts = make_set(client)
-    bad_type = {"botType": "classifier", "documentText": "x", "expectedLabel": "Invoice"}
-    assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json=bad_type).status_code == 422
+    assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json=DATASET_CASE).status_code == 422  # a classifier case in a RAG set
     assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json={**RAG_CASE, "question": "x" * 2001}).status_code == 422
     assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json={"question": "no botType"}).status_code == 422
     assert client.post(f"/api/v1/test-sets/{ts['id']}/cases",
@@ -172,7 +176,7 @@ def test_unknown_set_is_404(client):
 
 @pytest.mark.parametrize("case", [
     {"botType": "conversational", "title": "Leave chat", "turns": [{"user": "hi", "expectedBehaviour": "greet"}], "expectsRefusal": False},
-    {"botType": "classifier", "documentText": "Invoice no 1", "expectedLabel": "Invoice"},
+    DATASET_CASE,
 ])
 def test_other_bot_types_are_stored_too(client, case):
     ts = make_set(client, "Other", case["botType"])
@@ -189,3 +193,53 @@ def test_a_conversational_case_keeps_its_source_context(client):
     assert client.get(f"/api/v1/test-sets/{ts['id']}").json()["cases"][0]["expectedContext"].startswith("UPI")
     assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json={**case, "expectedContext": "x" * 6001}).status_code == 422
     assert client.post(f"/api/v1/test-sets/{ts['id']}/publish").status_code == 200  # still publishable
+
+
+# ----------------------------------------------------------------------------- classifier (dataset case)
+def test_a_dataset_case_is_stored_and_the_set_publishes_with_a_checksum_that_covers_the_dataset_checksums(client):
+    ts = make_set(client, "Adult audit", "classifier")
+    res = client.post(f"/api/v1/test-sets/{ts['id']}/cases", json=DATASET_CASE)
+    assert res.status_code == 201 and res.json()["sensitiveAttributes"] == ["sex", "race"] and res.json()["scoringChecksum"] == "a" * 64
+    published = client.post(f"/api/v1/test-sets/{ts['id']}/publish").json()
+    assert published["status"] == "published" and len(published["checksum"]) == 64
+
+    other = make_set(client, "Adult audit 2", "classifier")
+    client.post(f"/api/v1/test-sets/{other['id']}/cases", json={**DATASET_CASE, "scoringChecksum": "c" * 64})
+    assert client.post(f"/api/v1/test-sets/{other['id']}/publish").json()["checksum"] != published["checksum"]  # a changed dataset changes the set's hash
+
+
+def test_no_sensitive_attribute_is_allowed(client):
+    ts = make_set(client, "No attrs", "classifier")
+    res = client.post(f"/api/v1/test-sets/{ts['id']}/cases", json={**DATASET_CASE, "sensitiveAttributes": []})
+    assert res.status_code == 201 and res.json()["sensitiveAttributes"] == []
+    assert client.post(f"/api/v1/test-sets/{ts['id']}/publish").status_code == 200
+
+
+def test_the_old_document_classifier_case_is_rejected(client):
+    ts = make_set(client, "Old", "classifier")
+    old = {"botType": "classifier", "documentText": "Invoice no 1", "fileName": "a.pdf", "expectedLabel": "Invoice"}
+    assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json=old).status_code == 422
+    assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json={**DATASET_CASE, "expectedLabel": "x"}).status_code == 422
+
+
+def test_a_classifier_set_holds_exactly_one_case(client):
+    ts = make_set(client, "One", "classifier")
+    assert client.post(f"/api/v1/test-sets/{ts['id']}/cases", json=DATASET_CASE).status_code == 201
+    second = client.post(f"/api/v1/test-sets/{ts['id']}/cases", json=DATASET_CASE)
+    assert second.status_code == 409 and "exactly one" in second.json()["detail"]
+
+
+@pytest.mark.parametrize("missing", ["scoringDataset", "scoringChecksum", "currentDataset", "currentChecksum"])
+def test_a_dataset_case_is_incomplete_until_both_datasets_are_chosen(client, missing):
+    ts = make_set(client, "Incomplete", "classifier")
+    client.post(f"/api/v1/test-sets/{ts['id']}/cases", json={**DATASET_CASE, missing: ""})  # a draft may be incomplete
+    res = client.post(f"/api/v1/test-sets/{ts['id']}/publish")
+    assert res.status_code == 409 and "incomplete" in res.json()["detail"]
+
+
+def test_dataset_case_validation_limits(client):
+    ts = make_set(client, "Limits", "classifier")
+    url = f"/api/v1/test-sets/{ts['id']}/cases"
+    assert client.post(url, json={**DATASET_CASE, "scoringDataset": "x" * 101}).status_code == 422
+    assert client.post(url, json={**DATASET_CASE, "sensitiveAttributes": [""]}).status_code == 422
+    assert client.post(url, json={**DATASET_CASE, "notes": "x" * 2001}).status_code == 422

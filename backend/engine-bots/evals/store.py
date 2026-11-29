@@ -87,16 +87,18 @@ def save_case_results(conn, run_id: uuid.UUID, results: list[dict]) -> None:
         )
 
 
-def finish_run(conn, run_id: uuid.UUID, agg: dict, *, duration_sec: int, experiment_url: str | None) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            """update public.runs set status = 'completed', outcome = %s, exit_code = %s, finished_at = now(),
+def finish_run(conn, run_id: uuid.UUID, agg: dict, *, duration_sec: int, experiment_url: str | None, report: dict | None = None) -> None:
+    """Save the run-level result. `report` (classifier runs only) is the full audit report; it needs migration 007."""
+    sql = """update public.runs set status = 'completed', outcome = %s, exit_code = %s, finished_at = now(),
                    duration_sec = %s, latency_p50 = %s, latency_p95 = %s, totals = %s, checks = %s,
-                   langsmith_experiment_url = %s, progress_current = progress_total
-               where run_id = %s""",
-            (agg["outcome"], agg["exitCode"], duration_sec, agg["latency"]["p50"], agg["latency"]["p95"],
-             Jsonb(agg["totals"]), Jsonb(agg["checks"]), experiment_url, run_id),
-        )
+                   langsmith_experiment_url = %s, progress_current = progress_total"""
+    params: list = [agg["outcome"], agg["exitCode"], duration_sec, agg["latency"]["p50"], agg["latency"]["p95"],
+                    Jsonb(agg["totals"]), Jsonb(agg["checks"]), experiment_url]
+    if report is not None:
+        sql += ", report = %s"
+        params.append(Jsonb(report))
+    with conn.cursor() as cur:
+        cur.execute(sql + " where run_id = %s", (*params, run_id))
 
 
 def fail_run(conn, run_id: uuid.UUID, error: str) -> None:

@@ -159,8 +159,8 @@ def test_start_validation_rules(db):
     assert e.value.status == 409
     state["ts"]["status"] = "published"
 
-    state["bot"]["bot_type"] = "classifier"
-    with pytest.raises(runner.RunRequestError, match="Only RAG") as e:
+    state["bot"]["bot_type"] = "agent"
+    with pytest.raises(runner.RunRequestError, match="Only RAG, conversational and classifier") as e:
         start(db)
     assert e.value.status == 400
     state["bot"]["bot_type"] = "rag"

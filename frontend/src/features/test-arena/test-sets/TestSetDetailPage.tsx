@@ -31,7 +31,7 @@ export function TestSetDetailPage() {
   const locked = set.status === 'published';
   const pending = set.cases.filter((c) => !c.reviewed).length;
   const publishBlocked = pending > 0 || set.cases.length === 0;
-  const blockedReason = set.cases.length === 0 ? 'Add at least one case before publishing.' : `${pending} case${pending === 1 ? '' : 's'} still need review.`;
+  const blockedReason = set.cases.length === 0 ? (set.botType === 'classifier' ? 'Add the dataset case before publishing.' : 'Add at least one case before publishing.') : `${pending} case${pending === 1 ? '' : 's'} still need review.`;
 
   const act = async (fn: () => Promise<unknown>, after?: () => void) => {
     setBusy(true); setError(undefined);
@@ -85,9 +85,9 @@ export function TestSetDetailPage() {
           </li>
         ))}
       </ul>
-      {!locked && (
+      {!locked && (set.botType !== 'classifier' || set.cases.length === 0) && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="outline" onClick={addCase} disabled={busy}><Plus className="h-4 w-4" aria-hidden />Add case</Button>
+          <Button variant="outline" onClick={addCase} disabled={busy}><Plus className="h-4 w-4" aria-hidden />{set.botType === 'classifier' ? 'Add the dataset case' : 'Add case'}</Button>
           {(set.botType === 'rag' || set.botType === 'conversational') && <Button variant="outline" onClick={() => setGenOpen(true)} disabled={busy}><Sparkles className="h-4 w-4" aria-hidden />Generate with AI</Button>}
         </div>
       )}

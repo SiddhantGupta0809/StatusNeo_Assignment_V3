@@ -10,8 +10,8 @@ import { shortHash } from '@/lib/format';
 import { CaseDetailDrawer } from './CaseDetailDrawer';
 import { CaseResultsTable, type CaseFilters } from './CaseResultsTable';
 import { CheckSummaryTable } from './CheckSummaryTable';
-import { ConfusionMatrix } from './ConfusionMatrix';
 import { LatencyCard } from './LatencyCard';
+import { MlResults } from './MlResults';
 import { RunProgress } from '../run-config/RunProgress';
 import { RunPicker } from './RunPicker';
 import { TotalsNote } from './TotalsNote';
@@ -74,7 +74,7 @@ export function ResultsPage() {
         {picker}
         <section aria-label="Run in progress" className="space-y-3 rounded-lg border bg-card p-5">
           <p className="flex flex-wrap items-center gap-2 font-semibold">{r.name} <RunStatusBadge status={r.status} /></p>
-          <p className="text-sm text-muted-foreground">{r.botName} is being tested on {r.testSetName} v{r.testSetVersion}. The answers are scored by an LLM judge and code checks; this page updates by itself.</p>
+          <p className="text-sm text-muted-foreground">{r.botName} is being tested on {r.testSetName} v{r.testSetVersion}. {r.botType === 'classifier' ? 'The model is scored on the dataset and every metric is computed exactly (no LLM involved)' : 'The answers are scored by an LLM judge and code checks'}; this page updates by itself.</p>
           <RunProgress progress={r.progress} />
           {run.error && <p role="alert" className="text-sm text-red-900">Could not refresh just now: {run.error}</p>}
         </section>
@@ -104,17 +104,20 @@ export function ResultsPage() {
           </a>
         )}
       </div>
-      <TotalsNote totals={r.totals} />
-      <div className="grid gap-5 lg:grid-cols-[1fr_16rem]">
-        <CheckSummaryTable checks={r.checks} onShowFailures={showFailures} />
-        <LatencyCard latency={r.latency} />
-      </div>
-      {r.confusionMatrix && r.classMetrics && <ConfusionMatrix matrix={r.confusionMatrix} metrics={r.classMetrics} />}
-      <CaseResultsTable cases={r.caseResults} checks={r.checks} filters={filters} onFiltersChange={setFilters} onOpen={(caseId, checkId) => setOpen({ caseId, checkId })} />
-      <CaseDetailDrawer
-        caseResult={selected} checks={r.checks} focusCheckId={open?.checkId ?? ''}
-        onFocusCheck={(checkId) => open && setOpen({ ...open, checkId })} onClose={() => setOpen(undefined)}
-      />
+      {r.botType === 'classifier' ? <MlResults run={r} /> : (
+        <>
+          <TotalsNote totals={r.totals} />
+          <div className="grid gap-5 lg:grid-cols-[1fr_16rem]">
+            <CheckSummaryTable checks={r.checks} onShowFailures={showFailures} />
+            <LatencyCard latency={r.latency} />
+          </div>
+          <CaseResultsTable cases={r.caseResults} checks={r.checks} filters={filters} onFiltersChange={setFilters} onOpen={(caseId, checkId) => setOpen({ caseId, checkId })} />
+          <CaseDetailDrawer
+            caseResult={selected} checks={r.checks} focusCheckId={open?.checkId ?? ''}
+            onFocusCheck={(checkId) => open && setOpen({ ...open, checkId })} onClose={() => setOpen(undefined)}
+          />
+        </>
+      )}
     </div>
   );
 }

@@ -126,6 +126,7 @@ class Run(Base):
     judge_model: Mapped[str | None] = mapped_column(Text)
     langsmith_experiment_url: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
+    report: Mapped[dict[str, Any] | None] = mapped_column(JsonType)  # the classifier audit report; null for other bot types
 
     bot_type: Mapped[BotType] = relationship()
     case_results: Mapped[list["RunCaseResult"]] = relationship(

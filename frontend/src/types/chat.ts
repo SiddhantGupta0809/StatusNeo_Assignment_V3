@@ -42,15 +42,3 @@ export interface ChatReply {
   retrieved?: RetrievedChunk[];
   context?: ContextBlock[];
 }
-
-export interface ClassifierInput {
-  text?: string;
-  fileName?: string;
-}
-
-export interface ClassifierPrediction {
-  label: string;
-  confidence: number;
-  top3: { label: string; score: number }[];
-  latencyMs: number;
-}

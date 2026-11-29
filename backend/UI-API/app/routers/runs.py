@@ -47,6 +47,7 @@ def run_detail(r: Run) -> JsonObject:
         ],
         "status": r.status, "progress": {"current": r.progress_current, "total": r.progress_total},
         "judgeModel": r.judge_model, "langsmithExperimentUrl": r.langsmith_experiment_url, "error": r.error,
+        "report": r.report,  # classifier runs only; null otherwise
     }
 
 

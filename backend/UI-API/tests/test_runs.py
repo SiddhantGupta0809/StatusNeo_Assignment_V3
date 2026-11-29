@@ -68,6 +68,27 @@ def test_run_detail_matches_the_frontend_run_shape(client, seeded):
     assert cr["actual"]["answer"] == "12 days" and cr["latencyMs"] == 900 and cr["checks"][0]["verdict"] == "pass"
 
 
+def test_run_detail_has_a_null_report_for_judged_runs_and_the_full_report_for_a_classifier_run(client, seeded, factory):
+    assert client.get(f"/api/v1/runs/{seeded['ok']}").json()["report"] is None
+    ml = uuid.uuid4()
+    report = {"performance": {"auc": {"estimate": 0.9, "lower": 0.89, "upper": 0.91}}, "findings": [{"checkId": "auc", "status": "pass", "text": "AUC 0.900"}]}
+    with factory() as s:
+        s.add(Run(run_id=ml, name="ML_Adult_20261129_100000", bot_id=5, bot_name="Adult_LogReg_ML_bot", bot_type_id=3, test_set_name="Adult", test_set_version=1,
+                  status="completed", outcome="not_certified", exit_code=1, started_at=datetime(2026, 11, 29, 10, tzinfo=timezone.utc), report=report,
+                  checks=[{"checkId": "auc", "unit": "ratio", "ci": {"lower": 0.89, "upper": 0.91}}], totals={"pass": 1, "fail": 0, "error": 0, "notApplicable": 0}))
+        s.commit()
+    run = client.get(f"/api/v1/runs/{ml}").json()
+    assert run["report"] == report and run["caseResults"] == [] and run["checks"][0]["ci"] == {"lower": 0.89, "upper": 0.91}
+    assert client.get(f"/api/v1/reports/rep-{ml}/data").json()["report"] == report
+
+
+def test_the_number_unit_is_served_in_check_definitions(client, factory):
+    with factory() as s:
+        s.add(CheckDefinition(bot_type_id=3, check_id="drift_psi", label="Drift", description="d", comparator="lte", threshold=0.25, unit="number", position=7))
+        s.commit()
+    assert client.get("/api/v1/check-definitions?botType=classifier").json()[0]["unit"] == "number"
+
+
 def test_unknown_run_is_404(client, seeded):
     assert client.get(f"/api/v1/runs/{uuid.uuid4()}").status_code == 404
     assert client.get("/api/v1/runs/nope").status_code == 404

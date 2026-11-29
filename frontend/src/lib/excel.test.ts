@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { CELL_LIMIT, buildRunWorkbook } from './excel';
-import { convRun, ragRun } from '@/test/fixtures';
+import { convRun, mlRun, ragRun } from '@/test/fixtures';
 
 const run = ragRun();
 const wb = buildRunWorkbook(XLSX, run);
@@ -109,5 +109,58 @@ describe('excel export of retrieval scores', () => {
     expect(Object.keys(rows[0])).toContain('Score');
     expect(rows.find((x) => x['Check'] === 'mrr')?.['Score']).toBe(0.333);
     expect(rows.find((x) => x['Check'] === 'Faithfulness')?.['Score'] ?? '').toBe('');
+  });
+});
+
+describe('excel export of a classifier run', () => {
+  const mrun = mlRun();
+  const mw = buildRunWorkbook(XLSX, mrun);
+  const sheetRows = (name: string) => XLSX.utils.sheet_to_json<Record<string, string | number>>(mw.Sheets[name]);
+
+  it('has the classifier sheets and no per-case sheet', () => {
+    expect(mw.SheetNames).toEqual(['Summary', 'Per-Check Results', 'Calibration', 'Fairness', 'Drift', 'Findings']);
+  });
+
+  it('summary carries the model, both dataset checksums, the settings and the verdict; latency has no average', () => {
+    const text = JSON.stringify(XLSX.utils.sheet_to_json(mw.Sheets['Summary'], { header: 1 }));
+    for (const needle of ['NOT CERTIFIED', 'adult_scoring', 'a'.repeat(64), 'adult_current_shifted', 'b'.repeat(64), 'scikit-learn 1.9.1', '1000 / 42', '30 rows and 30 true positives', '9 ms / 12 ms', 'sex', 'demo run', mrun.testSetChecksum]) expect(text).toContain(needle);
+    expect(text.toLowerCase()).not.toContain('average');
+  });
+
+  it('per-check sheet has the interval and the bound that decided the verdict; N/A is not a number', () => {
+    const rows = sheetRows('Per-Check Results');
+    expect(rows[0]).toMatchObject({ Check: 'AUC', 'CI lower (95%)': 0.898, 'CI upper (95%)': 0.908, 'Decided by': 'lower bound', Result: 'PASS' });
+    expect(rows[1]).toMatchObject({ Check: 'F1 (positive class)', Result: 'FAIL', Value: '65.2%' });
+    expect(rows[2]).toMatchObject({ 'Decided by': 'upper bound', Value: '0.008' });
+    expect(rows[4]).toMatchObject({ Value: 'N/A', Result: 'NOT APPLICABLE', 'Decided by': '' });
+    expect(rows[4]['CI lower (95%)']).toBeUndefined();
+    expect(rows[5]).toMatchObject({ 'Decided by': 'value', Result: 'FAIL' });
+  });
+
+  it('calibration, fairness, drift and findings sheets carry the numbers behind the verdict', () => {
+    expect(JSON.stringify(sheetRows('Calibration'))).toContain('0.103');
+    const fair = JSON.stringify(sheetRows('Fairness'));
+    expect(fair).toContain('Female'); expect(fair).toContain('too small to assess'); expect(fair).toContain('Selection-rate ratio');
+    const drift = sheetRows('Drift');
+    expect(drift[0]).toMatchObject({ Feature: 'model score', PSI: 0.435, Reading: 'significant', 'Training share': 0.1, 'Current share': 0.244 });
+    const findings = sheetRows('Findings');
+    expect(findings).toHaveLength(3);
+    expect(findings[1]).toMatchObject({ Check: 'Selection-rate ratio', Result: 'FAIL' });
+    expect(String(findings[1]['Finding'])).toContain('sex=Female');
+  });
+
+  it('says plainly when no sensitive attribute was declared and when a run has no report', () => {
+    const none = mlRun();
+    none.report!.fairness = { declared: [], attributes: [], worst: { ratio: null, gap: null } };
+    expect(JSON.stringify(XLSX.utils.sheet_to_json(buildRunWorkbook(XLSX, none).Sheets['Fairness'], { header: 1 }))).toContain('NOT APPLICABLE');
+    expect(() => buildRunWorkbook(XLSX, mlRun({ report: null }))).toThrow(/no audit report/);
+  });
+
+  it('a run whose model could not be scored still exports', () => {
+    const failed = mlRun();
+    failed.report = { ...failed.report!, error: 'HTTP 500 boom', performance: undefined, calibration: undefined, fairness: undefined, drift: { features: [], error: 'HTTP 500 boom' } };
+    const w = buildRunWorkbook(XLSX, failed);
+    expect(JSON.stringify(XLSX.utils.sheet_to_json(w.Sheets['Summary'], { header: 1 }))).toContain('HTTP 500 boom');
+    expect(JSON.stringify(XLSX.utils.sheet_to_json(w.Sheets['Calibration'], { header: 1 }))).toContain('could not be scored');
   });
 });

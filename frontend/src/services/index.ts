@@ -6,3 +6,4 @@ export * from './thresholdService';
 export * from './testSetService';
 export * from './runService';
 export * from './reportService';
+export * from './classifierService';

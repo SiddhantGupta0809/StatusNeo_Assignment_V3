@@ -16,14 +16,26 @@ export const formatLatency = (l: { p50: number; p95: number }): string => `${for
 
 export const formatPercent = (ratio: number): string => `${(ratio * 100).toFixed(1)}%`;
 
+/** A plain value such as an ECE, a PSI or a fairness ratio: 3 decimals. */
+export const formatNumber = (value: number): string => value.toFixed(3);
+
+function formatValue(value: number, unit: CheckResult['unit']): string {
+  return unit === 'ms' ? formatMs(value) : unit === 'number' ? formatNumber(value) : formatPercent(value);
+}
+
 export function formatScore(value: number | null, unit: CheckResult['unit']): string {
   if (value === null) return 'N/A'; // never shown as 0
-  return unit === 'ms' ? formatMs(value) : formatPercent(value);
+  return formatValue(value, unit);
 }
 
 export function formatThreshold(c: Pick<CheckResult, 'comparator' | 'threshold' | 'unit'>): string {
   const symbol = c.comparator === 'gte' ? '≥' : '≤';
-  return `${symbol} ${c.unit === 'ms' ? formatMs(c.threshold) : formatPercent(c.threshold)}`;
+  return `${symbol} ${formatValue(c.threshold, c.unit)}`;
+}
+
+/** "95% CI 0.896 to 0.910" for a classifier check; "—" when the check has no interval. */
+export function formatInterval(ci: CheckResult['ci'], unit: CheckResult['unit']): string {
+  return ci ? `${formatValue(ci.lower, unit)} to ${formatValue(ci.upper, unit)}` : '—';
 }
 
 /** "Document, page 4" (just "Document" when the source has no page number). */

@@ -49,11 +49,19 @@ export interface ConversationalTestCase extends TestCaseBase {
   expectedContext?: string;
 }
 
+/**
+ * A classifier test set holds ONE dataset case: which labelled dataset to score, which unlabelled current batch to compare for drift,
+ * and which declared sensitive attributes to audit (none = fairness not applicable). The checksums are the ones the Engine reported
+ * when the datasets were chosen, so the set's own checksum changes if a dataset changes.
+ */
 export interface ClassifierTestCase extends TestCaseBase {
   botType: 'classifier';
-  documentText: string;
-  fileName?: string;
-  expectedLabel: string;
+  scoringDataset: string;
+  scoringChecksum: string;
+  currentDataset: string;
+  currentChecksum: string;
+  sensitiveAttributes: string[];
+  notes?: string;
 }
 
 /** Discriminated union: narrow with `testCase.botType`. */

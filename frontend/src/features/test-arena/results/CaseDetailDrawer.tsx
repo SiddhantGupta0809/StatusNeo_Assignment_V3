@@ -3,7 +3,6 @@ import { Drawer } from '@/components/ui/Drawer';
 import { VerdictBadge } from '@/components/common/VerdictBadge';
 import { cn } from '@/lib/cn';
 import { formatMs } from '@/lib/format';
-import { ClassifierCaseDetail } from './details/ClassifierCaseDetail';
 import { ConversationalCaseDetail } from './details/ConversationalCaseDetail';
 import { RagCaseDetail } from './details/RagCaseDetail';
 import { EvidenceBlock } from './EvidenceBlock';
@@ -40,7 +39,6 @@ export function CaseDetailDrawer({ caseResult, checks, focusCheckId, onFocusChec
 
           {t?.botType === 'rag' && a?.botType === 'rag' && <RagCaseDetail testCase={t} actual={a} highlight={highlight} />}
           {t?.botType === 'conversational' && a?.botType === 'conversational' && <ConversationalCaseDetail testCase={t} actual={a} highlight={highlight} focusLabel={focus.evidence.label} />}
-          {t?.botType === 'classifier' && a?.botType === 'classifier' && <ClassifierCaseDetail testCase={t} actual={a} />}
 
           <section>
             <h3 className="mb-2 text-sm font-bold">All checks for this case</h3>

@@ -19,7 +19,8 @@ def test_health_is_ok_and_never_calls_openai_or_groq(monkeypatch):
     with TestClient(create_app(pool=FakePool())) as c:
         res = c.get("/health")
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "db": "ok", "pgvector": "0.8.2", "bots": ["company_hr_policy", "hdfc_bank_policies"]}
+    assert res.json() == {"status": "ok", "db": "ok", "pgvector": "0.8.2", "bots": ["company_hr_policy", "hdfc_bank_policies"],
+                          "classifiers": {"adult_gbm": "ok", "adult_logreg": "ok"}}
 
 
 def test_health_reports_a_missing_database_as_degraded():

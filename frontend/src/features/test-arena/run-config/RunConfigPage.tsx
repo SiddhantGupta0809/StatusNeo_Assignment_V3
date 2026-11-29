@@ -14,9 +14,6 @@ import { countBotCalls } from '@/lib/runCost';
 import { shortHash } from '@/lib/format';
 import { CheckList } from './CheckList';
 
-/** RAG and conversational bots can be run. Classifier test sets exist, but their runs are coming soon. */
-const RUNNABLE: readonly BotType[] = ['rag', 'conversational'];
-
 /** 2b. Run Configuration: Bot Type -> Bot Name -> (published) Test Set, then run. */
 export function RunConfigPage() {
   const navigate = useNavigate();
@@ -31,7 +28,6 @@ export function RunConfigPage() {
   const sets = useAsync(() => getPublishedTestSets(botType as BotType), [botType], botType !== '');
   const checks = useAsync(() => getThresholds(botType as BotType), [botType], botType !== '');
   const noSets = botType !== '' && !sets.loading && sets.data?.length === 0;
-  const runnable = botType !== '' && RUNNABLE.includes(botType);
   // A conversational run calls the bot once per turn (each call may cost a paid web search): show the count and ask first.
   const needsConfirm = botType === 'conversational';
   const chosen = useAsync(() => getTestSet(testSetId), [testSetId], needsConfirm && testSetId !== '');
@@ -63,14 +59,16 @@ export function RunConfigPage() {
             hint="Only published test sets for the selected bot type are listed."
           />
         </div>
-        {botType && !runnable && (
-          <p role="note" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">Running tests for this bot type is coming soon. Only RAG bots can be run right now.</p>
+        {botType === 'classifier' && (
+          <p role="note" className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950">
+            A classifier run scores the dataset through the model's prediction endpoint and computes every metric exactly (95% bootstrap intervals, calibration, fairness, drift). No LLM and nothing paid is involved.
+          </p>
         )}
         {noSets && (
           <EmptyState title="No published test sets for this bot type" description="A test set must be fully reviewed and published before it can be run." action={<Link className="text-sm font-medium text-primary underline" to="/test-arena/test-sets">Go to Test Set Management</Link>} />
         )}
         {error && <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900">{error}</p>}
-        <Button onClick={needsConfirm ? () => setConfirmOpen(true) : start} loading={starting} disabled={!runnable || !botId || !testSetId || (needsConfirm && !cost)}><Play className="h-4 w-4" aria-hidden />Run Test</Button>
+        <Button onClick={needsConfirm ? () => setConfirmOpen(true) : start} loading={starting} disabled={!botType || !botId || !testSetId || (needsConfirm && !cost)}><Play className="h-4 w-4" aria-hidden />Run Test</Button>
       </CardContent></Card>
 
       <Modal open={confirmOpen} title="Start this run?" onClose={() => setConfirmOpen(false)}>

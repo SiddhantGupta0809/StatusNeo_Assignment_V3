@@ -1,4 +1,4 @@
-"""Test Arena endpoints: generate test cases from a PDF, and start a run. Results are read through the UI API."""
+"""Test Arena endpoints: generate test cases from a PDF, list the audit datasets, and start a run. Results are read through the UI API."""
 from __future__ import annotations
 
 import logging
@@ -13,6 +13,7 @@ from pydantic.alias_generators import to_camel
 from app.config import get_settings
 from evals import generate as generate_mod
 from evals import runner, services, store
+from evals.tabular import datasets as tabular_datasets
 
 log = logging.getLogger("engine.evals")
 router = APIRouter(prefix="/evals", tags=["evals"])
@@ -43,6 +44,12 @@ def start_run(body: StartRunRequest, request: Request) -> dict:
     except runner.RunRequestError as exc:
         raise HTTPException(exc.status, exc.message) from None
     return {"runId": run_id, "name": name}
+
+
+@router.get("/datasets")
+def list_datasets() -> list[dict]:
+    """The datasets a classifier audit can use (name, role, rows, checksum, declared sensitive attributes, columns), for the test set editor."""
+    return [{k: v for k, v in e.items() if k != "file"} for e in tabular_datasets.catalogue()]
 
 
 @router.post("/test-sets/{test_set_id}/generate")

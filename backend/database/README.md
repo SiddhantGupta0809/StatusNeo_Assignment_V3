@@ -48,6 +48,16 @@ select tablename, rowsecurity from pg_tables where schemaname = 'public' order b
 - Functions/stored procedures live in the migration that owns them (`set_bot_registry_updated_at`
   in `001`, the search functions in `000`).
 
+## 007_tabular_classifiers.sql (classic ML audit)
+
+Run after 003 and 006. Idempotent. (1) Lets `check_definitions.unit` be `number` (plain value, 3 decimals: ECE, PSI, fairness measures); the old constraint is found by its definition and replaced.
+(2) Adds `runs.report jsonb`, the full classifier audit report (null for RAG and conversational runs). (3) Classifier checks: `accuracy` becomes >= 0.82 (only if it still has the original 0.85,
+so an edited threshold is kept), and `auc` >= 0.85, `f1` >= 0.65, `calibration_ece` <= 0.05, `selection_rate_ratio` >= 0.80, `equal_opportunity_gap` <= 0.10, `drift_psi` <= 0.25 are added;
+`precision_macro`, `recall_macro` and `f1_macro` are switched off (kept for history). (4) Registers `Adult_LogReg_ML_bot` and `Adult_GBM_ML_bot` (placeholder URLs) and deactivates the two placeholder
+document-classifier bots. A classifier test set in the old document format is left untouched; the app shows it as not runnable.
+Verify: `select c.check_id, threshold, unit, c.is_active from check_definitions c join bot_types t using (bot_type_id) where t.code = 'classifier' order by c.is_active desc, position;`
+Then set the URLs: `update bots set bot_url = 'https://<engine-url>/classify/adult_logreg/predict' where bot_name = 'Adult_LogReg_ML_bot';` (same for `adult_gbm` / `Adult_GBM_ML_bot`).
+
 ## 006_retrieval_metrics.sql (RAG retrieval metrics)
 
 Run after 003. Adds `context_precision` (0.60), `context_recall` (0.80) and `mrr` (0.70) to `check_definitions` for RAG bots (scored per question, reported as the mean).
