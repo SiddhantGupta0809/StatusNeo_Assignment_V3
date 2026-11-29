@@ -192,6 +192,24 @@ still is, and two unanswerable questions (stock options, paternity leave) are st
 - `start_run` now checks the LangSmith/OpenAI keys after the bot type is known (a classifier run needs neither); the two existing tests that used `classifier` as an "unrunnable type" use another type.
 - With no sensitive attribute declared, fairness is not applicable by the rule, so a model can be CERTIFIED without a fairness check: reviewers should look at the declared attributes.
 
+## 10. Standalone RAG service (prompt 11)
+- A new, independent project at `/Users/siddhantgupta/Documents/StatusNeo/rag-service/` (its own `engine/`, `database/schema.sql`, README, CLAUDE.md): a RAG engine copied and trimmed from this repo's Engine, with its OWN Supabase
+  database (knowledge-base tables only: no bot registry, no query logs). It serves exactly the contract this audit app relies on (`POST /rag/{slug}/ask` with `includeContext`), so it is registered here with ONE row in `bots`.
+- **Proof, no audit-app code change:** on scratch Postgres databases, the new engine (stand-in embeddings and model, no OpenAI key) was ingested and verified with its `check_contract` script (11/11 PASS); then this repo's Engine and
+  UI API were started against a scratch copy of the audit database (migrations 000 to 007), one `insert into bots` row was added, a RAG test set (3 answerable questions, 1 out of scope) was created through the UI API, published and run
+  through the real runner: all 10 RAG checks computed, 32 PASS / 0 FAIL / 8 NOT APPLICABLE, CERTIFIED. Caveats: the judged checks used the stand-in judge and the sample document has 3 chunks, so the scores prove the wiring, not answer quality.
+- Pending from the human: the real PDF and bot details, a new Supabase project, Railway deploy, the real `bots` row (README of the new project, "Connect it to the AI Audit App").
+
+### Integration record: the standalone RAG service is live in the audit app (29 Nov 2026)
+- **Service:** `rag-service` (GitHub `SiddhantGupta0809/rag-service`, Railway root directory `engine/`), URL `https://rag-service-production-fe7a59c2.up.railway.app`. Own Supabase database (knowledge base only).
+  Variables on its Railway service: `DATABASE_URL` (new Supabase session pooler), `OPENAI_API_KEY`, `ALLOWED_ORIGINS` (the audit frontend's Vercel origin). `/health` reports `bots: ["ecommerce_policy"]`.
+- **Bot:** `ecommerce_policy`, "Kartova Customer Policy Assistant", document `Ecommerce_Policy_Handbook_v1.0.pdf` (40 pages, 142 chunks after ingestion).
+- **Registered in the audit app** with one `insert into public.bots` row (type `rag`, `bot_url` = `https://rag-service-production-fe7a59c2.up.railway.app/rag/ecommerce_policy/ask`; suggested name `Kartova_Customer_Policy_Rag_bot`).
+  No audit-app code, redeploy or Vercel change was needed. Playground chat with the new bot works.
+- **Gotcha hit on deploy:** the first deploy showed `/health` with `"bots": []` and the Playground said "Unknown bot 'ecommerce_policy'": the bot folder was still untracked in git, so Railway never received it. Commit and push `engine/rag/<slug>/` before deploying.
+- **To add another bot later:** copy `engine/templates/bot` to `engine/rag/<slug>/`, add the PDF, dry-run, ingest, commit and push, run `check_contract`, then insert a `bots` row.
+- **Not yet done:** a published RAG test set and a Test Arena run against this bot.
+
 ## Deviations from the prompts
 - The engine produces more chunks (198) and sections (99) than the estimates in the prompt (80–120 chunks, 40–60 sections), because FAQ pairs and timeline rows each get their own chunk and each policy has about 10 subsections.
 - Keyword search treats the words of a question as OR rather than AND.

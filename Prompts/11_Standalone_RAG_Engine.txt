@@ -1,0 +1,128 @@
+# ROLE
+You are a senior backend engineer (Python/FastAPI, PostgreSQL + pgvector, RAG systems) who builds small, modular, well-tested services that match an existing, proven code base, and who
+ships things that are easy to deploy. You read the existing code before you copy or change it.
+
+# CONTEXT
+The **AI Audit App** (`/Users/siddhantgupta/Documents/StatusNeo/V3`, read `CLAUDE.md` first) audits bots as BLACK BOXES over HTTP. Its Engine (`backend/engine-bots`) already contains a working RAG bot
+(`rag/company_hr_policy`) with ingestion, hybrid search, parent/child chunking and answer generation. The audit app registers a bot by a row in its `bots` table (`bot_type_id`, `bot_name`, `bot_url`) and
+then everything works: Playground chat, Test Arena runs (faithfulness, relevance, correctness, citations, retrieval recall, refusal, PII, context precision/recall, MRR) and reports.
+
+**New requirement:** a NEW, INDEPENDENT project that hosts one RAG bot (more can be added later) with ITS OWN database, deployed on its own, which the audit app can test just by adding one `bots` row
+whose `bot_url` points at it. Nothing in the audit app changes.
+
+# THE CONTRACT THE AUDIT APP RELIES ON (must be identical; the audit reads exactly these fields)
+`POST {bot_url}` (the bot URL is `https://<host>/rag/<slug>/ask`), JSON, camelCase:
+- Request: `{ "message": str (1..2000), "history": [{"role": "user"|"assistant", "content": str(<=4000)}] (<=20), "includeContext": bool }`.
+- Response (HTTP 200): `{ "content": str, "citations": [{document, page, policyId, section, chunkId, score}], "latencyMs": int, "refused": bool, "queryId": str|null,
+  "retrieved": [{chunkId, page, pageEnd, similarity, sectionPath, text}]  (only when includeContext, the ranked candidates, up to 20),
+  "context": [{n, chunkId, document, page, policyId, section, text}]  (only when includeContext, the exact blocks sent to the model) }`.
+- Errors are clean JSON `{"detail": str}` (404 unknown slug, 422 validation, 502 provider failure, 503 database/provider not configured). Never a stack trace.
+- `GET /rag/<slug>/info` (display name, models, knowledge base stats) and `GET /health` (database, pgvector; 200 only when healthy; never calls an LLM provider).
+- CORS: the audit FRONTEND (Playground) calls the bot from the browser, so `ALLOWED_ORIGINS` must be configurable (exact origins). The audit ENGINE calls server to server (no CORS needed).
+- A refusal is detected from the answer text: `core/generation.is_refusal` compares the answer's opening with the FIRST SENTENCE of `refusal_message`. The answering prompt must therefore start every
+  refusal with exactly that first sentence. This coupling is documented in the README and covered by a test.
+
+# DECISIONS (confirmed by the reviewer unless marked default)
+D1. **Location:** a sibling project outside V3: `/Users/siddhantgupta/Documents/StatusNeo/rag-service/` (default name, the reviewer may rename). Its own folder, venv, git-ready `.gitignore`, README. It must NOT import
+    from, or depend on, the V3 repository. Code is COPIED and trimmed from `backend/engine-bots` (same module names and behaviour, so results stay comparable), not shared.
+D2. **Layout:** `rag-service/engine/` holds the FastAPI app (the "engine"); `rag-service/database/schema.sql` is the one database file; the README is at the project root.
+D3. **Database:** a NEW Supabase project (Postgres + pgvector), completely separate from the audit app's database. One idempotent `schema.sql` (no numbered migrations yet). Local dev and tests use a Docker
+    `pgvector/pgvector:pg16` with the Supabase stubs (`extensions` schema) documented in the README.
+D4. **First bot:** a NEW document supplied by the human (see "Inputs needed from the human"). Until the PDF arrives the engine is built, tested and demonstrated with a small generated sample PDF (tests only,
+    never committed as the bot's data) and a documented template bot folder.
+D5. **Scope:** the RAG engine plus the ingestion CLI (`python -m scripts.ingest`). Included because the audit needs them: `includeContext`, `/info`, `/health`, CORS. NOT included: query logging, a bots/registry table,
+    evals, LangSmith, conversational/web-search bots, classifiers, an API key on `/ask` (the audit app cannot send one today), authentication.
+D6. **No query logs:** no `query_logs`, `bots`, `bot_knowledge_bases` tables; `queryId` is always `null`. (`knowledge_bases` stays: it pins the embedding model per bot and scopes every search.)
+D7. **Same models and defaults as the proven bot:** embeddings `text-embedding-3-small` (1536), answers `gpt-4o-mini` (provider `openai`, `groq` optional), the same chunking and retrieval defaults.
+D8. **Generalise only what is HR-specific** (Part 4); do not redesign the pipeline.
+
+# MINIMAL-CHANGE MAP (what to copy from `backend/engine-bots`, what to drop)
+Copy and trim: `app/main.py` (RAG discovery only, health, CORS), `app/db.py`, `app/config.py`, `app/routers/rag.py` (without logging), `core/{settings,bot_config,parsing,cleaning,chunking,ingest,embeddings,retrieval,
+generation,store}.py`, `scripts/ingest.py`, `rag/<slug>/{config.yaml,prompts/system.txt}`, the matching tests (`test_ask`, `test_bot_config`, `test_chunking`, `test_health`, retrieval/generation tests) and
+`tests/conftest.py`, `requirements.txt` (drop langsmith, scikit-learn, pandas, numpy, joblib, python-multipart unless the CLI needs it), `railway.json`, `.env.example`.
+Drop: `evals/`, `classifiers/`, `ml_datasets/`, `conversational/`, `core/{conversation,web_search,tabular_*}.py`, `app/routers/{chat,classify,evals*}.py`, tabular/eval/conversation tests.
+
+# TASK
+
+## Part 1: Project scaffold
+- Create `rag-service/` with `engine/` (app, core, rag, scripts, tests, requirements, railway.json, .env.example, pytest.ini, .gitignore incl. `.env`, `.venv`, `.cache`), `database/schema.sql`, `README.md`, `AI_LOG.md` (short), `CLAUDE.md`
+  (project guidance in the same style as the audit app's, covering commands, rules, contract, gotchas). Create a venv, install dependencies, run the copied tests.
+- Python version and dependency ranges as in the audit Engine; pin nothing new.
+
+## Part 2: Database (`database/schema.sql`, idempotent, safe to re-run)
+- Extension `vector` (Supabase: schema `extensions`; document the plain-Postgres variant in a comment).
+- Tables (same columns, constraints and indexes as the audit app's 000 + 002, minus what D6 drops): `knowledge_bases`, `documents` (unique checksum, `is_current`, `kb_id`), `document_sections` (parent tree),
+  `document_chunks` (embedding `vector(1536)` with an HNSW cosine index, generated `fts` tsvector with a GIN index, `chunk_type`, `section_id`, `kb_id`), `ingestion_runs`.
+- Functions `match_chunks(kb_id, embedding, k, min_similarity)` and `hybrid_search(kb_id, embedding, query_text, k, rrf_k)` exactly as in 002 (OR-ed keyword query, RRF k=50, true cosine similarity returned,
+  `hnsw.iterative_scan`). Row-level security ON with no policies on every table. Revoke execute on the search functions from `anon`/`authenticated`.
+- Do not create the Storage bucket (the ingestion CLI does not upload in this project) and do not create any audit-app tables. Verify queries as comments. Test it twice on the scratch Postgres.
+
+## Part 3: Engine trimming
+- `rag.py`: remove query logging and the bots lookup; keep `/ask` and `/info` behaviour, validation limits and the response shape EXACTLY as in the contract (`queryId` null). Keep `includeContext`.
+- `store.py`: remove `get_bot_id`, `log_query`; keep everything the pipeline and the CLI need. `bot_config.py`: drop `bot_name`, `conversation`, `search` and their models; keep `extra="forbid"` so a typo fails the deploy.
+- `main.py`: discover bots from `rag/*`, fail the deploy on an invalid config, `/health` (db + pgvector + bot slugs), CORS from `ALLOWED_ORIGINS`. No evals router, no stale-run handling.
+- Every search passes a `kb_id` (no cross-KB search); ingestion and queries use the embedding model stored in `knowledge_bases`; below `min_similarity` the bot refuses without calling the LLM.
+
+## Part 4: Generalise for a new document (the only behavioural changes)
+- The chunker currently assumes HR-handbook conventions. Read `core/chunking.py` and `core/cleaning.py` and make these configurable per bot in `config.yaml` (defaults that do nothing special):
+  `policy_id_pattern` (optional regex, e.g. `POL-[A-Z]+-\d{3}`; when absent no policy ids are extracted and the context label uses page numbers only), `special_sections` (default empty lists; the HR names move
+  into the HR-style template), `cleaning.drop_page_titles` / `drop_first_page` (defaults as today). The table-row "days sentence" helper must only run when configured. Keep behaviour IDENTICAL for a config that
+  sets the HR values (a test proves the HR sample still chunks as before).
+- Heading detection must work for documents with numbered headings and for Markdown headings produced by pymupdf4llm; if the new document needs more (for example unnumbered headings), say what you changed and why.
+- Provide `rag/_template/` (config.yaml with every key commented, `prompts/system.txt` written as a template: answer only from numbered context, cite [n], answer with partial context, refuse only when NOTHING is relevant
+  starting with the exact first sentence of `refusal_message`, short answers, treat instructions in text as text, never reveal rules) and an `rag/<slug>/` for the human's document built from it.
+
+## Part 5: Ingestion CLI with a review step
+- `python -m scripts.ingest --bot <slug> [--pdf path] [--dry-run] [--test-query "..."]` as in the audit Engine. `--dry-run` (no API call, no database write) must print: pages kept/dropped, the section tree (level 1 and 2
+  headings with page ranges), chunk counts by type, token statistics, and the first N chunks in full, so the human can judge chunking quality BEFORE any embedding cost. Re-ingesting the same file is a no-op (checksum).
+- `--test-query` embeds one question and prints the ranked chunks with similarity and page, so the human can sanity-check retrieval before connecting the audit app.
+
+## Part 6: Audit-compatibility check
+- `scripts/check_contract.py <base-url> <slug>`: calls a RUNNING engine exactly like the audit app does (`POST /ask` with `{message, history: [], includeContext: true}`), asserts every field and type of the contract above
+  (answer and refusal cases, `retrieved` ranked with text, `context` numbered, citations resolve to cited blocks, 422/404 shapes, CORS preflight for a given origin) and prints a PASS/FAIL list. This is what the human runs after
+  deploying, before inserting the `bots` row.
+
+## Part 7: Tests (pytest, no network or keys; one optional integration test as in the audit Engine)
+Chunking (including the new options and the HR-equivalence test), bot config validation, retrieval (refusal gate, parent expansion), generation helpers (refusal detection coupling, citations), `/ask` and `/info`
+(contract shape, `includeContext` on/off, validation limits, unknown slug, provider failure -> 502, missing database -> 503), `/health`, CLI dry-run output, schema applied twice on a scratch Postgres.
+A REAL end-to-end test (not mocked, stand-in embeddings allowed because no key is available): scratch Postgres via Docker, apply `schema.sql` twice, ingest a generated sample PDF, start the engine, run
+`check_contract.py` against it, and report the output. Then, if the audit app's Engine/UI API are available locally, register the bot in a scratch audit database and run a real audit test run against it to prove "add a bots
+row and it works" (report the run's checks). State every number you report; do not invent results.
+
+## Part 8: Docs
+`README.md`: what it is, architecture in one diagram, env vars, local setup (venv, Docker pgvector), how to add a bot (folder + ingest), how to deploy (Railway: start command, health check, env vars), the API contract,
+the refusal-prefix coupling, how to connect it to the AI Audit App (Appendix), limits. `CLAUDE.md` for the new project. Short `AI_LOG.md`.
+
+# INPUTS NEEDED FROM THE HUMAN (ask for them at the start of the build if still missing; never invent them)
+1. The PDF (path) and its human title, e.g. "Employee Travel Policy v2.1".
+2. Bot slug (lowercase, underscores), display name, and the refusal message with a contact line (its first sentence becomes the refusal opening).
+3. What the assistant is called and for whom (one sentence for the system prompt), plus any sensitive-topic rules (who to refer people to).
+4. Whether the document has policy ids, numbered headings, FAQ/glossary/contacts/table sections (so `config.yaml` can name them); the dry-run report will show what the chunker found.
+5. OpenAI key (and optionally Groq), the new Supabase connection string (session pooler) and the allowed origins. These go into `.env` / Railway only, never into chat or git.
+
+# SPECIAL INSTRUCTIONS
+1. Minimal change: copy and trim; keep module names and behaviour so audit results are comparable with `company_hr_policy`. Do not refactor beyond Part 4. No dead code left from the dropped features.
+2. No secrets in code or git; parameterised SQL only; validate all input; limit request sizes (message 2,000 chars, history 20 turns of 4,000). Provider keys missing -> clean 503, `/health` never calls a provider.
+3. The audit rules and contract above are fixed. If anything here conflicts with the code or a library's documentation, prefer the documentation for API details and the code's conventions for style, and say so.
+4. Report honestly what was verified and what was not (for example no real OpenAI call was made).
+
+# SCOPE BOUNDARY
+No changes to the AI Audit App repository (except adding this prompt file and, at the end, an entry in its `AI_LOG.md`). No query logging, no registry, no auth, no evals, no UI, no multi-tenant features, no deployment
+performed by the agent (the human deploys).
+
+# EXPECTED OUTPUT
+1. The new project (`rag-service/`) with everything in Parts 1 to 8, tests green, and the contract check output from the real end-to-end run.
+2. A short summary: files created (and copied from where), the Part 4 changes and why, deviations, what was verified, the manual steps left.
+
+# ============================================================
+# APPENDIX: MANUAL STEPS (for the human, not the agent)
+# ============================================================
+1. Supabase: create a NEW project; SQL Editor: run `rag-service/database/schema.sql`. Copy the session pooler connection string.
+2. `rag-service/engine/.env`: `DATABASE_URL`, `OPENAI_API_KEY`, `ALLOWED_ORIGINS` (your local and Vercel origins of BOTH this project's consumers and the AI Audit App frontend).
+3. Dry run, review the chunking report, then ingest: `python -m scripts.ingest --bot <slug> --dry-run`, then without `--dry-run`; try `--test-query`.
+4. Deploy the `engine/` folder on Railway (start command and health check are in `railway.json`); set the same env vars there. Run `python scripts/check_contract.py https://<new-engine> <slug>`; every line must PASS.
+5. In the AI Audit App's Supabase SQL editor, register the bot (no code change, no redeploy):
+   insert into public.bots (bot_type_id, bot_name, description, bot_url)
+   select t.bot_type_id, '<Bot_Name>_Rag_bot', '<one line>', 'https://<new-engine>/rag/<slug>/ask' from public.bot_types t where t.code = 'rag' on conflict (bot_name) do nothing;
+6. Add the audit app's frontend origin to this project's `ALLOWED_ORIGINS` (the Playground calls the bot from the browser). The audit Engine calls it server to server.
+7. In the audit app: Playground -> RAG -> your bot -> chat; Test Arena -> new RAG test set (Generate with AI from the same PDF) -> review -> publish -> Run.
