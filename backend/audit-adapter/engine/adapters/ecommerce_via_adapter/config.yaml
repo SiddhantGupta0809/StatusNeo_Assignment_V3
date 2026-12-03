@@ -2,7 +2,7 @@ slug: ecommerce_via_adapter
 display_name: Kartova policy bot (standalone RAG service, via the adapter)
 
 upstream:
-  url: "{{env.RAGSVC_BASE_URL}}/rag/ecommerce_policy/ask"
+  url: "https://rag-service-production-fe7a59c2.up.railway.app/rag/ecommerce_policy/ask"
   method: POST
   body:
     message: "{{message}}"
