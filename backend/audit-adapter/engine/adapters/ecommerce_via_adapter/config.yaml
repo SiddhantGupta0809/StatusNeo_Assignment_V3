@@ -1,0 +1,28 @@
+slug: ecommerce_via_adapter
+display_name: Kartova policy bot (standalone RAG service, via the adapter)
+
+upstream:
+  url: "{{env.RAGSVC_BASE_URL}}/rag/ecommerce_policy/ask"
+  method: POST
+  body:
+    message: "{{message}}"
+    history: "{{history}}"
+    includeContext: true
+  timeout_s: 55
+  retry: {statuses: [429, 503], attempts: 2, backoff_s: 1.0}
+
+response:
+  content: content
+  refusal:
+    - path: refused
+      truthy: true
+  evidence_list: retrieved
+  citations:
+    from: citations
+    fields: {document: document, page: page, policyId: policyId, section: section, chunkId: chunkId, score: score}
+  retrieved:
+    from: retrieved
+    fields: {chunkId: chunkId, page: page, pageEnd: pageEnd, similarity: similarity, sectionPath: sectionPath, text: text}
+  context:
+    from: context
+    fields: {chunkId: chunkId, document: document, page: page, policyId: policyId, section: section, text: text}
